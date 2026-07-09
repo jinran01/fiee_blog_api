@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fiee.blog.modules.system.mapper.MenuMapper">
+
+    <!-- 根据用户ID查询其拥有的所有菜单 -->
+    <select id="selectMenusByUserId" resultType="com.fiee.blog.modules.system.entity.Menu">
+        SELECT DISTINCT m.*
+        FROM tb_menu m
+                 INNER JOIN tb_role_menu rm ON m.id = rm.menu_id
+                 INNER JOIN tb_user_role ur ON rm.role_id = ur.role_id
+        WHERE
+            m.is_hidden = 0 and ur.user_id = #{userId}
+        ORDER BY m.parent_id, m.sort_num
+    </select>
+
+</mapper>

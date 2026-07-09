@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>友链审批通知</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f4f5f7; color: #333333; margin: 0; padding: 0; }
+        .container { max-width: 600px; margin: 30px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 16px rgba(0,0,0,0.05); }
+        .header { background: linear-gradient(135deg, ${themeColor} 0%, #1e293b 100%); padding: 35px 30px; text-align: center; color: #ffffff; }
+        .icon-badge { width: 56px; height: 56px; background: rgba(255,255,255,0.2); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 28px; font-weight: bold; margin-bottom: 12px; line-height: 56px; text-align: center; }
+        .header h2 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: 0.5px; }
+        .content { padding: 40px 30px; line-height: 1.6; font-size: 15px; }
+        .welcome { font-size: 16px; font-weight: bold; margin-bottom: 20px; color: #1e293b; }
+        .card { background-color: #f8fafc; border-left: 4px solid ${themeColor}; padding: 20px; border-radius: 0 8px 8px 0; margin: 25px 0; }
+        .card-item { margin-bottom: 10px; font-size: 14px; }
+        .card-item:last-child { margin-bottom: 0; }
+        .label { color: #64748b; font-weight: 500; display: inline-block; width: 80px; }
+        .value { color: #0f172a; font-weight: 600; }
+        .reason-box { background: #fff; border: 1px dashed #cbd5e1; padding: 12px 15px; border-radius: 6px; margin-top: 8px; color: #475569; font-style: italic; font-weight: normal; }
+        .footer { text-align: center; padding: 25px; background: #f8fafc; border-top: 1px solid #f1f5f9; font-size: 12px; color: #94a3b8; }
+        .footer a { color: ${themeColor}; text-decoration: none; font-weight: bold; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <div class="icon-badge">${statusIcon}</div>
+        <h2>${statusText}</h2>
+    </div>
+    <div class="content">
+        <div class="welcome">尊敬的站长：</div>
+        <p>您好！感谢您申请与本站交换友情链接。经过系统安全审查，您的申请处理结果如下：</p>
+        <div class="card">
+            <div class="card-item"><span class="label">站点名称</span><span class="value">${linkName}</span></div>
+            <div class="card-item"><span class="label">审批状态</span><span class="value" style="color: ${themeColor};">${statusDesc}</span></div>
+            <div class="card-item"><span class="label">附加说明</span>
+                <div class="reason-box">${reason}</div>
+            </div>
+        </div>
+        <p>${tips}</p>
+    </div>
+    <div class="footer">
+        本邮件由 <a href="https://www.aifiee.cn" target="_blank">www.aifiee.cn</a> 系统全自动审批投递<br>© 2026 aifiee.cn. All rights reserved.
+    </div>
+</div>
+</body>
+</html>

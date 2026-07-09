@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fiee.blog.modules.article.mapper.CommentMapper">
+
+    <resultMap id="BaseResultMap" type="com.fiee.blog.modules.article.entity.Comment">
+            <id property="id" column="id" />
+            <result property="articleId" column="article_id" />
+            <result property="userId" column="user_id" />
+            <result property="username" column="username" />
+            <result property="avatar" column="avatar" />
+            <result property="content" column="content" />
+            <result property="parentId" column="parent_id" />
+            <result property="replyUserId" column="reply_user_id" />
+            <result property="replyUsername" column="reply_username" />
+            <result property="createTime" column="create_time" />
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id,article_id,user_id,username,avatar,content,
+        parent_id,reply_user_id,reply_username,create_time
+    </sql>
+</mapper>

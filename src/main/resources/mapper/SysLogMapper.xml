@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fiee.blog.modules.system.mapper.SysLogMapper">
+
+
+    <!-- 自定义多条件分页查询 -->
+    <select id="selectLogPage" resultType="com.fiee.blog.modules.system.entity.SysLog">
+        SELECT
+        id,
+        operator,
+        operation,
+        method,
+        params,
+        result,
+        cost_time,
+        ip,
+        url,
+        http_method,
+        status,
+        exception_info,
+        create_time
+        FROM tb_sys_log
+        <where>
+            <!-- 操作人模糊搜索 -->
+            <if test="param.operator != null and param.operator != ''">
+                AND operator LIKE CONCAT('%', #{param.operator}, '%')
+            </if>
+            <!-- 操作描述模糊搜索 -->
+            <if test="param.operation != null and param.operation != ''">
+                AND operation LIKE CONCAT('%', #{param.operation}, '%')
+            </if>
+            <!-- 状态过滤 (1:成功 0:失败) -->
+            <if test="param.status != null">
+                AND status = #{param.status}
+            </if>
+            <!-- 起始时间筛选 -->
+            <if test="param.startTime != null and param.startTime != ''">
+                AND create_time &gt;= #{param.startTime}
+            </if>
+            <!-- 截止时间筛选 -->
+            <if test="param.endTime != null and param.endTime != ''">
+                AND create_time &lt;= #{param.endTime}
+            </if>
+        </where>
+        <!-- 默认按创建时间倒序排列，最新的日志在最上面 -->
+        ORDER BY create_time DESC
+    </select>
+</mapper>

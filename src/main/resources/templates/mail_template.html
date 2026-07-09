@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>【Fiee's Blog】邮箱验证码</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f8fafc; font-family: 'Courier New', Courier, monospace; -webkit-font-smoothing: antialiased;">
+<div style="background-color: #f8fafc; padding: 40px 20px; min-height: 100%;">
+    <div style="max-width: 520px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 32px; box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.05); position: relative; box-sizing: border-box;">
+
+        <div style="position: absolute; top: 0; left: 0; right: 0; height: 4px; background: linear-gradient(90deg, #2563eb, #06b6d4); border-top-left-radius: 16px; border-top-right-radius: 16px;"></div>
+
+        <div style="border-b: 1px solid #f1f5f9; border-bottom: 1px solid #f1f5f9; padding-bottom: 16px; margin-bottom: 24px; text-align: left;">
+            <span style="width: 3px; height: 16px; background-color: #2563eb; border-radius: 2px; display: inline-block; margin-right: 8px; vertical-align: middle;"></span>
+            <span style="font-size: 13px; font-weight: 900; color: #0f172a; letter-spacing: 0.1em; display: inline-block; vertical-align: middle;">SECURITY_CENTER // 安全中心</span>
+        </div>
+
+        <p style="font-size: 13px; color: #334155; line-height: 1.6; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; margin: 0; font-weight: 500;">
+            您好！您当前正在执行个人资料的电子邮箱资产变更、绑定或安全解除绑定操作。系统控制舱已为您核发了本次安全握手事务的专属电子凭证。
+        </p>
+
+        <div style="background-color: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 12px; padding: 22px 20px; text-align: center; margin: 28px 0; box-shadow: inset 0 2px 4px 0 rgba(15, 23, 42, 0.02);">
+            <span style="font-size: 10px; font-weight: bold; color: #94a3b8; display: block; margin-bottom: 10px; letter-spacing: 0.15em;">DIGITAL_TOKEN / 账户验证码</span>
+            <span style="font-size: 34px; font-weight: 900; color: #1e40af; letter-spacing: 0.25em; font-family: 'Courier New', monospace; text-shadow: 0 1px 2px rgba(30, 64, 175, 0.05);">[[${code}]]</span>
+        </div>
+
+        <div style="border-left: 2px solid #cbd5e1; padding-left: 12px; margin-bottom: 28px; text-align: left;">
+            <p style="font-size: 11px; color: #64748b; line-height: 1.6; margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500;">
+                * 该令牌载波在 <span style="color: #2563eb; font-weight: bold;">5 分钟</span> 内有效。<br/>
+                * 安全隔离提示：为了您的节点信息安全，请勿向任何第三方重放此信号。若非本人操作，请立刻登录系统加固账户密码与访问公钥。
+            </p>
+        </div>
+
+        <div style="border-top: 1px solid #f1f5f9; padding-top: 16px; text-align: center; select-none;">
+            <span style="font-size: 10px; color: #94a3b8; letter-spacing: 0.05em;">POWERED BY NUXT 4 & SPRING BOOT 3 AMQP METRIC</span>
+        </div>
+
+    </div>
+</div>
+</body>
+</html>

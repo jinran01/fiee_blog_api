@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fiee.blog.modules.system.mapper.UserMapper">
+    <!-- 🎯 自定义映射关系 (ResultMap)：专门用来装配一对多 List<String> 关系 -->
+    <resultMap id="UserVOResultMap" type="com.fiee.blog.modules.system.model.vo.UserVO">
+        <!-- 1. 映射基础字段 -->
+        <id property="id" column="id"/>
+        <result property="avatar" column="avatar"/>
+        <result property="username" column="username"/>
+        <result property="nickname" column="nickname"/>
+        <result property="roleId" column="role_id" />
+        <result property="status" column="status"/>
+        <result property="loginType" column="login_type"/>
+        <result property="loginIp" column="login_ip" />
+        <result property="lastLoginTime" column="last_login_time"/>
+        <result property="createTime" column="create_time"/>
+        <!-- 2. 🎯 核心映射：将 roleNames 定义为 List<String>
+             通过嵌套 selectRoleNamesByUserId 子查询，把主查询中的 u.id 作为参数传递给子查询，自动合并为 List 容器
+             ofType 设为 java.lang.String
+        -->
+        <collection property="roleName" ofType="java.lang.String">
+            <constructor>
+                <arg column="role_name"/>
+            </constructor>
+        </collection>
+    </resultMap>
+    <select id="selectRoleCodesByUserId" resultType="java.lang.String">
+        SELECT r.role_code
+        FROM tb_role r
+                 LEFT JOIN tb_user_role ur ON r.id = ur.role_id
+        WHERE ur.user_id = #{userId}
+    </select>
+    <!-- 方案二：通过 LEFT JOIN 直接查询出角色名称 -->
+    <select id="selectUserPage" resultMap="UserVOResultMap">
+        SELECT
+        u.*,
+        r.role_name,
+        r.id as role_id
+        FROM tb_user u
+        LEFT JOIN tb_user_role ur ON u.id = ur.user_id
+        LEFT JOIN tb_role r ON ur.role_id = r.id
+        <where>
+            <if test="param.username != null and param.username != ''">
+                AND u.username LIKE CONCAT('%', #{param.username}, '%')
+            </if>
+            <if test="param.status != null">
+                AND u.status = #{param.status}
+            </if>
+        </where>
+        ORDER BY u.create_time DESC
+    </select>
+    <select id="selectRoleNameByUserId" resultMap="UserVOResultMap">
+        SELECT
+            u.*,
+            r.role_name,
+            r.id as role_id
+        FROM tb_user u
+                LEFT JOIN tb_user_role ur ON u.id = ur.user_id
+                LEFT JOIN tb_role r ON ur.role_id = r.id
+        WHERE ur.user_id = #{userId}
+    </select>
+</mapper>

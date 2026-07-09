@@ -1,0 +1,494 @@
+package com.fiee.blog.modules.system.service.impl;
+
+import cn.dev33.satoken.secure.BCrypt;
+import cn.dev33.satoken.stp.StpUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.common.result.Result;
+import com.fiee.blog.exception.CustomException;
+import com.fiee.blog.modules.system.entity.Role;
+import com.fiee.blog.modules.system.entity.SysConfig;
+import com.fiee.blog.modules.system.entity.User;
+import com.fiee.blog.modules.system.entity.UserRole;
+import com.fiee.blog.modules.system.mapper.UserMapper;
+import com.fiee.blog.modules.system.model.dto.*;
+import com.fiee.blog.modules.system.model.vo.RespLoginVO;
+import com.fiee.blog.modules.system.model.vo.UserProfileVO;
+import com.fiee.blog.modules.system.model.vo.UserVO;
+import com.fiee.blog.modules.system.param.UserQueryParam;
+import com.fiee.blog.modules.system.param.UserResetPasswordDTO;
+import com.fiee.blog.modules.system.service.RoleService;
+import com.fiee.blog.modules.system.service.SysConfigService;
+import com.fiee.blog.modules.system.service.UserRoleService;
+import com.fiee.blog.modules.system.service.UserService;
+import com.fiee.blog.utils.IpUtils;
+import com.fiee.blog.utils.RedisUtils;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+
+
+/**
+* @author FIEE
+* @description 针对表【tb_user(系统用户表)】的数据库操作Service实现
+* @createDate 2026-06-13 18:19:00
+*/
+@Service
+public class UserServiceImpl extends ServiceImpl<UserMapper, User>
+    implements UserService {
+    @Autowired
+    private UserRoleService userRoleService;
+    @Autowired
+    private SysConfigService sysConfigService;
+    @Autowired
+    private RoleService roleService;
+    @Autowired
+    private RedisUtils redisUtils;
+    @Autowired
+    private RabbitTemplate rabbitTemplate;
+
+    private static final String CODE_PREFIX = "USER_BIND:CODE:";
+    @Override
+    public RespLoginVO login(ReqLoginDTO loginDTO) {
+
+        // 1. 根据用户名查询数据库 (使用 MyBatis-Plus 的 Lambda 表达式防 SQL 注入)
+        User user = this.getOne(new LambdaQueryWrapper<User>()
+                .eq(User::getUsername, loginDTO.username())
+                .eq(User::getIsDeleted, 0) // 确保用户未被逻辑删除
+        );
+
+        // 2. 账号存在性校验
+        if (user == null) {
+            // 为了安全，生产环境通常提示“用户名或密码错误”，这里写具体方便你调试
+            throw new RuntimeException("用户名或密码错误");
+        }
+
+        // 3. 账号状态校验 (0-禁用，1-正常)
+        if (user.getStatus() == 0) {
+            throw new RuntimeException("该账号已被禁用，请联系管理员");
+        }
+        // 4. 核心：密码 BCrypt 强哈希校验
+        // loginDTO.password() 是前端传来的明文，user.getPassword() 是数据库存的密文
+        boolean isPasswordMatch = BCrypt.checkpw(loginDTO.password(), user.getPassword());
+        if (!isPasswordMatch) {
+            throw new RuntimeException("用户名或密码错误");
+        }
+
+        // 5. 密码正确，调用 Sa-Token 框架执行登录
+        // 这一步会在底层：生成 Token、绑定用户ID、将 Token 关系写入 Redis 缓存
+        StpUtil.login(user.getId());
+        //更新登录ip和时间
+        //从当前线程上下文中获取全局 Request 对象
+        ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        if (attributes == null) {
+            user.setLoginIp("127.0.0.1");
+        }else {
+            user.setLoginIp(IpUtils.getIpAddress(attributes.getRequest()));
+        }
+        user.setLastLoginTime(LocalDateTime.now());
+        this.updateById(user);
+
+        // 6. 组装返回给前端的数据 (利用 Java 21 record 的构造函数)
+        return new RespLoginVO(
+                StpUtil.getTokenValue(),        // 生成的 Token 字符串
+                user.getUsername(),
+//                StpUtil.getTokenName(),         // 配置的 Header 键名 (Authorization)
+                user.getNickname(),
+                user.getAvatar()
+        );
+    }
+
+    @Override
+    public boolean register(RegisterDTO registerDTO) {
+        // 🎯 1. 核心联动：校验全局网站配置中的“新用户注册开关”
+        SysConfig allowRegister = sysConfigService.getOne(
+                new LambdaQueryWrapper<SysConfig>().eq(SysConfig::getConfigKey, "allowRegister")
+        );
+
+        if (!"1".equals(allowRegister.getConfigValue())) {
+            throw new CustomException(403,"当前站点已关闭新用户自主注册通道，请联系管理员开户");
+        }
+
+        // 2. 唯一性校验：检查用户名是否已被注册
+        Long countByUsername = baseMapper.selectCount(
+                new LambdaQueryWrapper<User>().eq(User::getUsername, registerDTO.getUsername())
+        );
+        if (countByUsername > 0) {
+            throw new CustomException(400, "该用户名已被占用");
+        }
+
+        // 3. 唯一性校验：检查邮箱是否已被绑定
+//        Long countByEmail = baseMapper.selectCount(
+//                new LambdaQueryWrapper<User>().eq(User::getEmail, registerDTO.getEmail())
+//        );
+//        if (countByEmail > 0) {
+//            throw new CustomException(400, "该邮箱已被注册");
+//        }
+        //获取默认头像
+        SysConfig defaultAvatar = sysConfigService.getOne(
+                new LambdaQueryWrapper<SysConfig>().eq(SysConfig::getConfigKey, "defaultAvatar")
+        );
+        boolean flag;
+        // 4. 组装实体并加密密码
+        User user = new User();
+        user.setUsername(registerDTO.getUsername());
+        // 🔒 使用 BCrypt 进行安全哈希加盐加密，拒绝明文落库
+        user.setPassword(BCrypt.hashpw(registerDTO.getPassword()));
+        user.setAvatar(defaultAvatar.getConfigValue());
+        // 设置默认状态 (1-正常, 0-禁用) 以及默认角色 (如普通会员 user)
+        user.setStatus(1);
+        flag = baseMapper.insert(user) > 0;
+        //设置角色
+        Long userId = user.getId();
+        Long roleId = roleService.getOne(new LambdaQueryWrapper<Role>().eq(Role::getRoleCode, "user")).getId();
+        UserRole userRole = new UserRole();
+        userRole.setUserId(userId);
+        userRole.setRoleId(roleId);
+        userRoleService.save(userRole);
+        // 5. 写入数据库
+        return flag;
+    }
+
+    /**
+     * 🎯 实现：管理员强制重置用户密码
+     * 事务控制、BCrypt 哈希、内置 admin 安全防护、会话全终端强制注销踢下线
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void resetPassword(UserResetPasswordDTO resetDTO) {
+        // 1. 验证目标用户存在性
+        User user = this.getById(resetDTO.getId());
+        if (user == null) {
+            throw new RuntimeException("重置密码失败：目标用户已被注销或不存在");
+        }
+
+        // 2. 🛡️ 安全验证阻断：防止他人强行重置超级管理员 admin 密码，只能由其本人在“个人中心”自主修改
+        if ("admin".equals(user.getUsername())) {
+            Long currentUserId = StpUtil.getLoginIdAsLong();
+            if (!user.getId().equals(currentUserId)) {
+                throw new RuntimeException("安全限制：禁止由他人强制重置内置超级管理员(admin)的密码！");
+            }
+        }
+
+        // 3. 将新密码剔除首尾空白后，使用 BCrypt 进行高强度单向散列加密
+        String hashedNewPassword = BCrypt.hashpw(resetDTO.getPassword().trim(), BCrypt.gensalt());
+        user.setPassword(hashedNewPassword);
+        user.setUpdateTime(LocalDateTime.now());
+        this.updateById(user);
+
+        // 4. 🎯 安全闭环：利用 Sa-Token 全设备强制下线踢人，使用户当前的登录 Token 立刻失效，确保账户安全
+        try {
+            StpUtil.logout(user.getId());
+        } catch (Exception e) {
+            // 静默容错：如果用户当前处于离线状态，无任何影响
+        }
+    }
+    @Override
+    public IPage<UserVO> getUserPage(UserQueryParam queryParam) {
+        // 1. 利用 BasePageParam 提供的方法直接构建分页对象
+        Page<UserVO> page = queryParam.buildPage();
+
+        // 2. 直接调用 Mapper 层的联表查询 SQL
+        // MyBatis-Plus 分页插件会自动拦截该方法并处理分页参数
+        return baseMapper.selectUserPage(page, queryParam);
+    }
+
+    /**
+     * 🎯 实现：安全拉取当前在线用户的详细个人资料
+     */
+    @Override
+    public UserProfileVO getUserProfile() {
+        // 1. 从 Sa-Token 上下文中拉取当前登录用户的会话 ID
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+
+        // 2. 联表查询该用户的完整信息
+        User user = this.getById(currentUserId);
+        if (user == null) {
+            throw new RuntimeException("读取个人资料失败：当前账户已被系统强制注销或不存在");
+        }
+
+        // 3. 转换并封装成 VO
+        UserProfileVO profileVO = new UserProfileVO();
+        BeanUtils.copyProperties(user, profileVO);
+
+        // 4. 获取用户角色名 (直接复用已有的 UserMapper 联表 SQL，或者通过简单的单条匹配赋值)
+        // 也可以通过 user_role 关系查找角色，此处为了高内聚，直接查询角色
+        UserVO vos = baseMapper.selectRoleNameByUserId(currentUserId);
+
+        profileVO.setRoleName(vos.getRoleName());
+
+        // 5. 格式化注册时间
+        if (user.getCreateTime() != null) {
+            profileVO.setCreateTime(user.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        }
+
+        return profileVO;
+    }
+
+    /**
+     * 🎯 实现：更新个人基本资料
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateProfile(UpdateProfileDTO profileDTO) {
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+        User user = this.getById(currentUserId);
+        if (user == null) {
+            throw new RuntimeException("更新失败：当前登录状态已失效");
+        }
+
+        // 修改更新字段
+        user.setNickname(profileDTO.getNickname().trim());
+        user.setPhone(profileDTO.getPhone());
+        user.setEmail(profileDTO.getEmail());
+        if (profileDTO.getAvatar() != null && !profileDTO.getAvatar().trim().isEmpty()) {
+            user.setAvatar(profileDTO.getAvatar());
+        }
+
+        this.updateById(user);
+    }
+
+    /**
+     * 🎯 实现：安全修改个人密码
+     * 采用强事务控制 + BCrypt 算法比对，修改成功后强制全终端踢人下线，防止会话残留风险
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updatePassword(UpdatePasswordDTO passwordDTO) {
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+        User user = this.getById(currentUserId);
+        if (user == null) {
+            throw new RuntimeException("修改密码失败：登录状态已失效");
+        }
+
+        // 1. 安全校验：使用 BCrypt 安全比对原密码（防止明文碰撞）
+        // ⚠️ 说明：如果您的项目使用 MD5 加密，可以使用对应 MD5 比对。这里采用 Sa-Token 标准推荐的 BCrypt
+        if (!BCrypt.checkpw(passwordDTO.getOldPassword(), user.getPassword())) {
+            throw new RuntimeException("验证失败：原密码（旧密码）输入错误");
+        }
+
+        // 2. 规则校验：新旧密码不能相同
+        if (passwordDTO.getOldPassword().equals(passwordDTO.getNewPassword())) {
+            throw new RuntimeException("安全限制：新密码不能与原密码相同");
+        }
+
+        // 3. 加密新密码落库
+        String hashedNewPassword = BCrypt.hashpw(passwordDTO.getNewPassword(), BCrypt.gensalt());
+        user.setPassword(hashedNewPassword);
+        this.updateById(user);
+
+        // 4. 🎯 安全拦截闭环：利用 Sa-Token 的踢人下线机制，强制销毁当前用户在所有设备上的登录状态
+        // 这样可以立刻清除 Token 缓存，强迫前端页面在弹窗后返回登录页重试，符合高安全性审计要求
+        StpUtil.logout(currentUserId);
+    }
+
+    /**
+     * 新增或编辑保存用户落库，内置强安全规则审查
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void saveOrUpdateUser(UserDTO userDTO) {
+        if (userDTO.getUsername() == null || userDTO.getUsername().trim().isEmpty()) {
+            throw new RuntimeException("操作受阻：登录账号(Username)不能为空");
+        }
+        if (userDTO.getNickname() == null || userDTO.getNickname().trim().isEmpty()) {
+            throw new RuntimeException("操作受阻：用户昵称(Nickname)不能为空");
+        }
+
+        String trimmedUsername = userDTO.getUsername().trim();
+
+        // 1. 重名拦截校验
+        LambdaQueryWrapper<User> query = new LambdaQueryWrapper<User>()
+                .eq(User::getUsername, trimmedUsername);
+        if (userDTO.getId() != null) {
+            query.ne(User::getId, userDTO.getId()); // 若为编辑，排除主键自身
+        }
+        if (this.count(query) > 0) {
+            throw new RuntimeException("操作受阻：登录账号 \"" + trimmedUsername + "\" 已被他人占用");
+        }
+
+        User user = new User();
+        BeanUtils.copyProperties(userDTO, user);
+        user.setUsername(trimmedUsername);
+
+        if (userDTO.getId() == null) {
+            // A. 新增场景：初始密码必填，执行散列哈希
+            if (userDTO.getPassword() == null || userDTO.getPassword().trim().isEmpty()) {
+                throw new RuntimeException("安全限制：新增用户初始密码不能为空");
+            }
+            user.setPassword(BCrypt.hashpw(userDTO.getPassword().trim(), BCrypt.gensalt()));
+            user.setStatus(1); // 默认启用状态
+            user.setCreateTime(LocalDateTime.now());
+            user.setUpdateTime(LocalDateTime.now());
+            this.save(user);
+        } else {
+            // B. 编辑场景：如果传入新密码则重新加密替换，否则保留老加密密码不作干涉
+            User oldUser = this.getById(userDTO.getId());
+            if (oldUser == null) {
+                throw new RuntimeException("保存失败：目标编辑用户数据流失");
+            }
+            if (userDTO.getPassword() != null && !userDTO.getPassword().trim().isEmpty()) {
+                user.setPassword(BCrypt.hashpw(userDTO.getPassword().trim(), BCrypt.gensalt()));
+            } else {
+                user.setPassword(oldUser.getPassword()); // 沿用历史加密套件，不重新置空
+            }
+            user.setUpdateTime(LocalDateTime.now());
+            this.updateById(user);
+        }
+
+        // 2. 强一致性绑定多对多用户角色
+// 🎯 多角色批量覆盖写入算法 (加在 UserServiceImpl 的 saveOrUpdateUser 方法末尾)
+        if (userDTO.getRoleIds() != null && !userDTO.getRoleIds().isEmpty()) {
+            // 1. 清空旧角色关联映射 (防止数据残留)
+            userRoleService.remove(new LambdaQueryWrapper<UserRole>().eq(UserRole::getUserId, user.getId()));
+
+            // 2. 遍历批量写入全新角色关联
+            for (Long roleId : userDTO.getRoleIds()) {
+                if (roleId != null) {
+                    UserRole userRole = new UserRole();
+                    userRole.setRoleId(roleId);
+                    userRole.setUserId(user.getId());
+                    userRoleService.save(userRole);
+                }
+            }
+        }
+    }
+
+    /**
+     * 安全级联物理删除用户主体
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteUser(Long id) {
+        User user = this.getById(id);
+        if (user == null) {
+            throw new RuntimeException("注销失败：目标注销用户不复存在");
+        }
+
+        // 🎯 核心点：内置系统管理员硬编码阻断物理注销，捍卫系统鲁棒性底线
+        if (Objects.equals(user.getUsername(), "admin")) {
+            throw new RuntimeException("安全限制：内置系统超级管理员账户(admin)禁止被注销或物理清除！");
+        }
+
+        // 1. 清理 tb_user_role 用户-角色关系
+        userRoleService.remove(new LambdaQueryWrapper<UserRole>().eq(UserRole::getUserId, id));
+
+        // 2. 最终移除用户本身
+        this.removeById(id);
+    }
+
+    /**
+     * 一键更改用户状态
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void changeUserStatus(Long id, Integer status) {
+        User user = this.getById(id);
+        if (user == null) {
+            throw new RuntimeException("更新失败：目标配置用户已被注销");
+        }
+
+        // 🎯 核心点：禁止封禁或禁用超级管理员系统默认神置角色
+        if (Objects.equals(user.getUsername(), "admin") && status == 0) {
+            throw new RuntimeException("安全限制：内置系统超级管理员账户(admin)处于最高授权底线，禁止被禁用！");
+        }
+
+        user.setStatus(status);
+        user.setUpdateTime(LocalDateTime.now());
+        this.updateById(user);
+    }
+
+    @Override
+    public boolean updateUserProfile(UserUpdateDto dto) {
+        Object loginId = StpUtil.getLoginId();
+        // 1. 从云端数据库中扒出该用户尚未被修改前的原始档案
+        User originalUser = baseMapper.selectById(String.valueOf(loginId));
+        if (originalUser == null) {
+            return false;
+        }
+
+        // 提取旧邮箱与新输入邮箱进行数据对齐判定
+        String originalEmail = originalUser.getEmail() != null ? originalUser.getEmail().trim() : "";
+        String newInputEmail = dto.getEmail() != null ? dto.getEmail().trim() : "";
+
+        // 🎯 破局核心分水岭：判定邮箱是否发生了实质性改动
+        if (!newInputEmail.equals(originalEmail)) {
+
+            // 分支 A：如果新输入的是一个有效的邮箱（说明用户在执行【绑定新邮箱】或【换绑】操作）
+            if (!newInputEmail.isEmpty()) {
+                String codeKey = CODE_PREFIX + newInputEmail;
+                String cachedCode = redisUtils.get(codeKey);
+
+                // 强制防御拦截：验证码空、或不匹配直接打回阻断
+                if (cachedCode == null || !cachedCode.equals(dto.getEmailCode())) {
+                    throw new RuntimeException("验证码错误！");
+                }
+
+                // 校验成功，就地物理擦除该验证码，防止被二次重放注入
+                redisUtils.delete(codeKey);
+            }
+            // 分支 B：如果新输入的是空串（对应前端你刚刚做好的 [一键解绑邮箱] 动作）
+            // 此时 newInputEmail 为 ""，符合外层 !equals 条件，直接放行清除！不需要验证码
+        }
+        // 分支 C：如果 newInputEmail.equals(originalEmail)，说明用户“根本没碰邮箱框”，免验直接放行！
+
+        // 2. 数据完美合拢，顺畅持久化落库
+        originalUser.setNickname(dto.getNickname());
+        originalUser.setAvatar(dto.getAvatar());
+        originalUser.setPhone(dto.getPhone());
+        originalUser.setEmail(newInputEmail); // 如果是解绑，这里数据库会被覆写更新为空串 ""
+
+        baseMapper.updateById(originalUser);
+
+        // 3. 向前端吐出规范的 200 JSON 结构体资产，供前端复水 localStorage
+        return true;
+    }
+
+
+    @Override
+    public boolean sendEmailCode(String email) {
+        String codeKey = "USER_BIND:CODE:" + email;
+
+        // 2. 生成 6 位随机验证码
+        String code = String.valueOf((int) ((Math.random() * 9 + 1) * 100000));
+
+        // 3. 塞入 Redis，5 分钟生存线槽
+        redisUtils.set(codeKey, code, 5, TimeUnit.MINUTES);
+
+        // 4. 🎯 核心消峰点：打包消息，0 秒扔进 MQ 异步传输通道，直接向前端返回 200 状态码
+        java.util.Map<String, String> msgMap = new java.util.HashMap<>();
+        msgMap.put("email", email);
+        msgMap.put("code", code);
+
+        try {
+            rabbitTemplate.convertAndSend(
+                    com.fiee.blog.config.RabbitMqConfig.MAIL_CODE_EXCHANGE,
+                    com.fiee.blog.config.RabbitMqConfig.MAIL_CODE_ROUTING_KEY,
+                    msgMap
+            );
+        } catch (Exception mqErr) {
+            // 容错恢复：MQ 崩溃时擦除 Redis 防线
+            redisUtils.delete(codeKey);
+            throw  new RuntimeException("消息队列投递失败，远端 MQ 中枢无法连通。");
+        }
+
+        return true;
+    }
+}
+
+
+
+

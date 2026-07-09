@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fiee.blog.modules.system.mapper.PermissionMapper">
+
+<!--    <select id="selectRoleCodesByUri" resultType="java.lang.String">-->
+<!--        SELECT r.role_code-->
+<!--        FROM tb_role r-->
+<!--                 INNER JOIN tb_role_permission rp ON r.id = rp.role_id-->
+<!--                 INNER JOIN tb_permission p ON rp.permission_id = p.id-->
+<!--        WHERE p.uri = #{uri}-->
+<!--          AND p.method = #{method}-->
+<!--    </select>-->
+    <select id="selectRoleCodesByUri" resultType="java.lang.String">
+        SELECT r.role_code
+        FROM tb_role r
+                 INNER JOIN tb_role_permission rp ON r.id = rp.role_id
+                 INNER JOIN tb_permission p ON rp.permission_id = p.id
+        WHERE (
+            -- 情况 1：静态路径精确匹配，速度最快
+            #{uri} = p.uri
+                -- 情况 2：动态路径参数正则匹配（完美支持参数在任意位置）
+                -- 🎯 核心破局点：
+                -- 我们不用原先的 {[ ^ ]+} 这种带有大括号的正则去替换它（这会触发 MySQL 的区间解析 bug）。
+                -- 我们改用 CONCAT，分步把大括号从字段里剥离：
+                -- 1. 用 REPLACE(p.uri, '{', '') 删掉左大括号
+                -- 2. 再删掉右大括号
+                -- 3. 由于已经没有大括号了，MySQL 绝对不会再报 {min,max} 错误！
+                -- 4. 这时我们放心地用通配符将其洗成标准的正则表达式，完成严格的路由闭环匹配。
+                OR #{uri} REGEXP CONCAT(
+            '^',
+            REGEXP_REPLACE(
+                REPLACE(REPLACE(p.uri, '{', ''), '}', ''),
+                'id|userId|code|status|roleId', -- 💡 在这里写上你数据库里所有可能出现的参数变量名，用 | 隔开
+                '[^/]+'
+            ),
+            '$'
+        )
+            )
+          AND p.method = #{method}
+    </select>
+
+</mapper>

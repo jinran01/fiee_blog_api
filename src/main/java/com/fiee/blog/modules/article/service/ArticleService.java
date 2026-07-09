@@ -1,0 +1,56 @@
+package com.fiee.blog.modules.article.service;
+
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.fiee.blog.modules.article.entity.Article;
+import com.baomidou.mybatisplus.extension.service.IService;
+import com.fiee.blog.modules.article.model.dto.ArticleDTO;
+import com.fiee.blog.modules.article.model.vo.ArticleDetailVO;
+import com.fiee.blog.modules.article.model.vo.ArticleListVO;
+import com.fiee.blog.modules.article.param.ArticleQueryParam;
+
+import java.util.Map;
+
+/**
+* @author FIEE
+* @description 针对表【tb_article(文章表)】的数据库操作Service
+* @createDate 2026-06-13 17:03:11
+*/
+public interface ArticleService extends IService<Article> {
+    Long publishArticle(ArticleDTO articleDTO);
+    /**
+     * 多条件分页获取文章列表
+     *
+     * @param queryParam 过滤检索参数
+     * @return 分页 VO 结果集
+     */
+    IPage<ArticleListVO> getArticlePage(ArticleQueryParam queryParam);
+
+    /**
+     * 🎯 新增：根据文章 ID 获取编辑详情属性及正文相对路径
+     *
+     * @param id 文章ID
+     * @return 详情 VO
+     */
+    ArticleDetailVO getArticleDetail(Long id);
+    /**
+     * 🎯 新增：根据 ID 删除文章本体及级联关联关系
+     *
+     * @param id 文章ID
+     */
+    void deleteArticle(Long id);
+
+    /**
+     * 点赞/收藏
+     * @param articleId
+     * @return
+     */
+    Map<String,Object> toggleLike(Long articleId);
+    Map<String,Object> toggleStar(Long articleId);
+
+
+    /**
+     * 定时缓存持久化
+     */
+    void syncMetricsCacheToDatabase();
+
+}

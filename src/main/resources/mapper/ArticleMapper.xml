@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fiee.blog.modules.article.mapper.ArticleMapper">
+    <resultMap id="RecentArticleMap" type="com.fiee.blog.modules.system.model.vo.DashboardStatsVO$RecentArticleVO">
+        <result column="id" property="id"/>
+        <result column="title" property="title"/>
+        <result column="category_name" property="category"/>
+        <result column="views" property="views"/>
+        <result column="create_time" property="createTime"/>
+    </resultMap>
+    <!-- 多表联查关联分类与作者姓名，支持多条件动态模糊检索 -->
+    <select id="selectArticlePage" resultType="com.fiee.blog.modules.article.model.vo.ArticleListVO">
+        SELECT
+        a.id,
+        a.title,
+        a.content,
+        a.category_id,
+        c.category_name,
+        a.cover_url,
+        a.summary,
+        a.status,
+        a.creator,
+        a.views,
+        u.nickname AS author_name,
+        a.create_time,
+        a.update_time
+        FROM tb_article a
+        LEFT JOIN tb_category c ON a.category_id = c.id
+        LEFT JOIN tb_user u ON a.creator = u.id
+        <where>
+            <!-- 标题模糊搜索 -->
+            <if test="param.title != null and param.title != ''">
+                AND a.title LIKE CONCAT('%', #{param.title}, '%')
+            </if>
+            <!-- 分类过滤 -->
+            <if test="param.categoryId != null">
+                AND a.category_id = #{param.categoryId}
+            </if>
+            <!-- 状态过滤 (0:草稿, 1:已发布) -->
+            <if test="param.status != null">
+                AND a.status = #{param.status}
+            </if>
+        </where>
+        and a.is_deleted = 0
+        <!-- 默认按创建时间倒序排列 -->
+        ORDER BY a.create_time DESC
+    </select>
+    <!-- 🎯 新增：连表获取标签名称 -->
+    <select id="selectTagNamesByArticleId" resultType="java.lang.String">
+        SELECT t.tag_name
+        FROM tb_tag t
+                 INNER JOIN tb_article_tag at ON t.id = at.tag_id
+        WHERE at.article_id = #{articleId}
+    </select>
+    <select id="selectRecentArticles" resultMap="RecentArticleMap">
+        SELECT
+            a.id,
+            a.title,
+            c.category_name,
+            a.views,
+            a.create_time
+        FROM
+            tb_article a
+                LEFT JOIN
+            tb_category c ON a.category_id = c.id
+        WHERE
+            a.is_deleted = 0  AND a.status = 1 ORDER BY
+            a.create_time DESC
+            LIMIT 5
+    </select>
+    <!-- 🎯 统计分类占比数据（分类名称 -> 文章数量） -->
+    <select id="selectCategoryStats" resultType="com.fiee.blog.modules.system.model.vo.DashboardStatsVO$StatItemVO">
+        SELECT
+        c.category_name AS name,
+        COUNT(a.id) AS value
+        FROM
+        tb_article a
+        INNER JOIN
+        tb_category c ON a.category_id = c.id
+        WHERE
+        a.is_deleted = 0  <!-- 过滤掉回收站的文章 -->
+        AND a.status = 1  <!-- 仅统计已发布的文章（可选） -->
+        GROUP BY
+        a.category_id, c.category_name
+        ORDER BY
+        value DESC        <!-- 降序排列，图表展示更美观 -->
+    </select>
+    <select id="selectPublishTrend" resultType="java.util.Map">
+        SELECT
+            DATE_FORMAT(create_time, '%m-%d') AS date_str,
+            COUNT(id) AS count_num
+        FROM
+            tb_article
+        WHERE
+            is_deleted = 0
+          AND status = 1
+          AND create_time >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+        GROUP BY
+            DATE_FORMAT(create_time, '%m-%d')
+    </select>
+
+    <select id="selectViewTrend" resultType="java.util.Map">
+        SELECT
+            DATE_FORMAT(create_time, '%m-%d') AS date_str,
+            COUNT(id) AS count_num
+        FROM
+            tb_visit_log
+        WHERE
+            create_time >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+        GROUP BY
+            DATE_FORMAT(create_time, '%m-%d')
+    </select>
+    <!-- 🎯 新增：清除中间关联表数据的 SQL 映射 -->
+    <delete id="deleteArticleTagsByArticleId">
+        DELETE FROM tb_article_tag WHERE article_id = #{articleId}
+    </delete>
+</mapper>
