@@ -3,11 +3,15 @@ package com.fiee.blog.modules.system.service.impl;
 import cn.dev33.satoken.secure.BCrypt;
 import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fiee.blog.common.result.Result;
 import com.fiee.blog.exception.CustomException;
+import com.fiee.blog.modules.article.entity.Article;
+import com.fiee.blog.modules.article.mapper.ArticleMapper;
+import com.fiee.blog.modules.article.service.ArticleService;
 import com.fiee.blog.modules.system.entity.Role;
 import com.fiee.blog.modules.system.entity.SysConfig;
 import com.fiee.blog.modules.system.entity.User;
@@ -55,6 +59,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     private SysConfigService sysConfigService;
     @Autowired
     private RoleService roleService;
+    @Autowired
+    private ArticleMapper articleMapper;
     @Autowired
     private RedisUtils redisUtils;
     @Autowired
@@ -107,7 +113,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
                 user.getUsername(),
 //                StpUtil.getTokenName(),         // 配置的 Header 键名 (Authorization)
                 user.getNickname(),
-                user.getAvatar()
+                user.getAvatar(),
+                user.getEmail(),
+                user.getPhone()
         );
     }
 
@@ -385,7 +393,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
 
         // 1. 清理 tb_user_role 用户-角色关系
         userRoleService.remove(new LambdaQueryWrapper<UserRole>().eq(UserRole::getUserId, id));
-
+        // 1. 先把该用户的所有文章所有权，转移给系统管理员（假设管理员 ID 为 1）
+        articleMapper.update(new LambdaUpdateWrapper<Article>()
+                .eq(Article::getCreator, id)
+                .set(Article::getCreator, 1L) // 🎯 转移给管理员
+        );
         // 2. 最终移除用户本身
         this.removeById(id);
     }

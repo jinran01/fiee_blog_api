@@ -123,7 +123,7 @@ public class LoginByGithubServiceImpl {
             }
 
             // D. 组装结果返还 Nuxt 前端[cite: 1, 2]
-            RespLoginVO vo = new RespLoginVO(StpUtil.getTokenValue(),githubId,nickname,avatarUrl);
+            RespLoginVO vo = new RespLoginVO(StpUtil.getTokenValue(),githubId,nickname,avatarUrl,one.getEmail()!=null?one.getEmail():"",one.getPhone()!=null?one.getPhone():"");
             return vo;
         } catch (Exception e) {
             return null;

@@ -21,6 +21,7 @@ import com.fiee.blog.modules.article.service.ArticleService;
 import com.fiee.blog.modules.article.service.ArticleTagService;
 import com.fiee.blog.modules.article.service.CategoryService;
 import com.fiee.blog.modules.article.service.TagService;
+import com.fiee.blog.modules.system.entity.User;
 import com.fiee.blog.modules.system.service.UserService;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -120,7 +121,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         if (article == null) {
             throw new RuntimeException("该文章数据流失，无法载入编辑");
         }
-        // 1. Redis 线程安全原子自增：浏览量增加 1 次
+        // 从redis中获取文章浏览量
         String views = String.valueOf(redisUtils.<Long>get(KEY_VIEWS + articleId)==null?"0":redisUtils.<Long>get(KEY_VIEWS + articleId));
         Long currentViews = views == null ? 0L : Long.parseLong(views);
         // 如果 Redis 中之前是空的，第一次初始化时要把数据库里的基础基数加上
@@ -133,9 +134,9 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         // 2. 拷贝基础属性
         ArticleDetailVO detailVO = new ArticleDetailVO();
         BeanUtils.copyProperties(article, detailVO);
-//        userService.getById(detailVO.getCreator());
-        detailVO.setUsername(userService.getById(detailVO.getCreator()).getUsername());
-        detailVO.setAvatar(userService.getById(detailVO.getCreator()).getAvatar());
+        User author = userService.getById(detailVO.getCreator());
+        detailVO.setUsername(author.getUsername());
+        detailVO.setAvatar(author.getAvatar());
         detailVO.setCategoryName(categoryMapper.selectById(detailVO.getCategoryId()).getCategoryName());
         detailVO.setViews(currentViews != null ? currentViews : article.getViews());
         //TODO 优化这段代码，现在是当缓存清空后数据的点赞，收藏数都会被重置

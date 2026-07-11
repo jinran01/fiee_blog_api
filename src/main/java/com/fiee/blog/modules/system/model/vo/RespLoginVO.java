@@ -8,5 +8,7 @@ public record RespLoginVO(
 //    String tokenName,   // Token 的 Header 名称（如 Authorization）
     String username,
     String nickname,    // 用户昵称，方便前端在右上角展示
-    String avatar       // 用户头像
+    String avatar,       // 用户头像
+    String email,
+    String phone
 ) {}

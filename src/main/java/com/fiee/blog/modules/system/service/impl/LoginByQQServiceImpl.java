@@ -96,7 +96,7 @@ public class LoginByQQServiceImpl {
             userRole.setRoleId(role.getId());
             userRoleService.save(userRole);
             StpUtil.login(user.getId());
-            return new RespLoginVO(StpUtil.getTokenValue(), "qq_" + openId, nickname, avatarUrl);
+            return new RespLoginVO(StpUtil.getTokenValue(), "qq_" + openId, nickname, avatarUrl,user.getEmail()!=null?user.getEmail():"", user.getPhone()!=null?user.getPhone():"");
         } else {
             if (one.getStatus() == 0) {
                 throw new RuntimeException("该账号已被禁用，请联系管理员");
@@ -113,7 +113,7 @@ public class LoginByQQServiceImpl {
             }
             one.setLastLoginTime(LocalDateTime.now());
             userService.updateById(one);
-            return new RespLoginVO(StpUtil.getTokenValue(), "qq_" + openId, one.getNickname(), one.getAvatar());
+            return new RespLoginVO(StpUtil.getTokenValue(), "qq_" + openId, one.getNickname(), one.getAvatar(),one.getEmail()!=null?one.getEmail():"", one.getPhone()!=null?one.getPhone():"");
         }
     }
 }

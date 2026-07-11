@@ -55,7 +55,7 @@ public class PortalArticleController {
         }
 
         // 🎯 极速原子自增：利用 Redis 原子自增该文章的阅读量，完美替代高频 MySQL Update 带来的锁表瓶颈
-        redisUtils.incr(CommonConstants.Redis.ARTICLE_VIEW_COUNT_PREFIX + id, 1);
+//        redisUtils.incr(CommonConstants.Redis.ARTICLE_VIEW_COUNT_PREFIX + id, 1);
 
         return Result.success(detail);
     }
