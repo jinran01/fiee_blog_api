@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>友链申请通知</title>
+</head>
+<body style="margin: 0; padding: 40px 20px; font-family: sans-serif; background-color: #f8fafc;">
+
+<!-- 🎯 核心新增：外层大卡舱，锁死全域居中 -->
+<table width="100%" border="0" cellspacing="0" cellpadding="0" style="width: 100%; table-layout: fixed;">
+    <tr>
+        <td align="center">
+
+            <!-- 🎯 内部核心内容容器 -->
+            <div style="width: 100%; max-width: 500px; text-align: left;">
+
+                <h3 style="color: #0f172a; margin-bottom: 16px; text-align: center;">报告站长，有新的友链申请接入：</h3>
+
+                <table border="1" style="border-collapse: collapse; padding: 10px; width: 100%; max-width: 500px; border-color: #e2e8f0; background-color: #ffffff;">
+                    <tr style="background-color: #f8fafc;">
+                        <td style="padding: 10px; font-weight: bold; color: #475569; width: 100px;">站点名称</td>
+                        <!-- 🎯 动态注入站点名称 -->
+                        <td style="padding: 10px; color: #0f172a;" th:text="${linkName}">${linkName}</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 10px; font-weight: bold; color: #475569;">站点链接</td>
+                        <td style="padding: 10px;">
+                            <!-- 🎯 动态注入链接和文本 -->
+                            <a th:href="${linkUrl}" th:text="${linkUrl}" target="_blank" style="color: #2563eb; text-decoration: none; word-break: break-all;">${linkUrl}</a>
+                        </td>
+                    </tr>
+                    <tr style="background-color: #f8fafc;">
+                        <td style="padding: 10px; font-weight: bold; color: #475569;">站点简介</td>
+                        <!-- 🎯 动态注入简介 -->
+                        <td style="padding: 10px; color: #0f172a;" th:text="${linkIntro}">${linkIntro}</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 10px; font-weight: bold; color: #475569;">当前状态</td>
+                        <td style="padding: 10px; color: #f59e0b; font-weight: bold;">⏳ 待审核 (Pending)</td>
+                    </tr>
+                </table>
+
+                <p style="font-size: 11px; color: #94a3b8; margin-top: 20px; text-align: center;">请尽快审核该友链。</p>
+
+            </div>
+
+        </td>
+    </tr>
+</table>
+
+</body>
+</html>
