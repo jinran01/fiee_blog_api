@@ -40,10 +40,7 @@ public class FriendLinkController {
     @Operation(summary = "前台友链申请")
     @PostMapping("/public/links/apply")
     public Result<Boolean> applyLink(@RequestBody FriendLink friendLink) {
-        // 强制合规初始化
-        friendLink.setStatus(0); // 0 = 待审核
-        friendLink.setSort(0);   // 默认排序
-        boolean saved = friendLinkService.save(friendLink);
+        boolean saved = friendLinkService.applyLink(friendLink);
         return Result.success(saved);
     }
 
@@ -66,7 +63,7 @@ public class FriendLinkController {
     @Operation(summary = "后台修改友链信息")
     @PutMapping("/links/update")
     public Result<Boolean> updateLink(@RequestBody FriendLink friendLink) {
-        boolean updated = friendLinkService.updateById(friendLink);
+        boolean updated = friendLinkService.updateLinkAndNotify(friendLink);
         return Result.success(updated);
     }
 

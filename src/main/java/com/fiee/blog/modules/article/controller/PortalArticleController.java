@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.fiee.blog.common.annotation.AccessLimit;
 import com.fiee.blog.common.constant.CommonConstants;
+import com.fiee.blog.common.es.ArticleDocument;
 import com.fiee.blog.common.result.Result;
 import com.fiee.blog.utils.RedisUtils;
 
@@ -18,6 +19,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -79,6 +82,23 @@ public class PortalArticleController {
     public Result<Map<String, Object>> toggleStar(@PathVariable("id") Long id) {
         Map<String, Object> metrics = articleService.toggleStar(id);
         return Result.success(metrics);
+    }
+
+    @GetMapping("/public/search/article")
+    public Result<List<ArticleDocument>> searchArticles(@RequestParam(value = "keyword", required = false) String keyword) {
+        // 1. 防御性校验：如果用户什么都没输入，直接返回空列表，避免 ES 引擎空跑
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return Result.success(Collections.emptyList());
+        }
+        try {
+            // 2. 调用服务层执行高亮检索
+            return Result.success(articleService.searchArticles(keyword.trim()));
+
+
+        } catch (Exception e) {
+            // 3. 兜底异常拦截，防止因 ES 偶尔波动导致前端页面直接白屏崩掉
+            return Result.success(Collections.emptyList());
+        }
     }
 
 }

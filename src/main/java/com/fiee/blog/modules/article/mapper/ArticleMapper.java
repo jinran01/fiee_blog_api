@@ -3,6 +3,7 @@ package com.fiee.blog.modules.article.mapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.fiee.blog.modules.article.entity.Article;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.fiee.blog.modules.article.model.dto.RssArticleDTO;
 import com.fiee.blog.modules.article.model.vo.ArticleListVO;
 import com.fiee.blog.modules.article.param.ArticleQueryParam;
 import com.fiee.blog.modules.system.model.vo.DashboardStatsVO;
@@ -61,6 +62,11 @@ public interface ArticleMapper extends BaseMapper<Article> {
      * 查询七天的网站访问量
      */
     List<Map<String, Object>> selectViewTrend();
+
+    /**
+     * 查询Rss文章
+     */
+    List<RssArticleDTO> selectLatestRssArticles(@Param("limit") int limit);
 }
 
 

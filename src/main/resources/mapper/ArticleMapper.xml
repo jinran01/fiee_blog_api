@@ -112,6 +112,21 @@
         GROUP BY
             DATE_FORMAT(create_time, '%m-%d')
     </select>
+    <!-- 🎯 连表查询最新 5 篇文章 -->
+    <select id="selectLatestRssArticles" resultType="com.fiee.blog.modules.article.model.dto.RssArticleDTO">
+        SELECT
+            a.id,
+            a.title,
+            a.summary,
+            u.username,
+            a.create_time
+        FROM tb_article a
+                 LEFT JOIN tb_user u ON a.creator = u.id
+        WHERE a.status = 1
+          AND a.is_deleted = 0
+        ORDER BY a.create_time DESC
+            LIMIT #{limit}
+    </select>
     <!-- 🎯 新增：清除中间关联表数据的 SQL 映射 -->
     <delete id="deleteArticleTagsByArticleId">
         DELETE FROM tb_article_tag WHERE article_id = #{articleId}

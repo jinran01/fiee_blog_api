@@ -15,5 +15,5 @@ public interface StorageSignStrategy {
     /**
      * 生成前端直传所需的签名数据
      */
-    UploadSignVO generateSignature(String fileName);
+    UploadSignVO generateSignature(String type);
 }

@@ -7,11 +7,9 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.fiee.blog.common.result.Result;
 import com.fiee.blog.exception.CustomException;
 import com.fiee.blog.modules.article.entity.Article;
 import com.fiee.blog.modules.article.mapper.ArticleMapper;
-import com.fiee.blog.modules.article.service.ArticleService;
 import com.fiee.blog.modules.system.entity.Role;
 import com.fiee.blog.modules.system.entity.SysConfig;
 import com.fiee.blog.modules.system.entity.User;
@@ -29,7 +27,6 @@ import com.fiee.blog.modules.system.service.UserRoleService;
 import com.fiee.blog.modules.system.service.UserService;
 import com.fiee.blog.utils.IpUtils;
 import com.fiee.blog.utils.RedisUtils;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,8 +38,13 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+
+import static com.fiee.blog.config.RabbitMqConfig.MAIL_CODE_EXCHANGE;
+import static com.fiee.blog.config.RabbitMqConfig.MAIL_CODE_ROUTING_KEY;
 
 
 /**
@@ -481,20 +483,20 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         redisUtils.set(codeKey, code, 5, TimeUnit.MINUTES);
 
         // 4. 🎯 核心消峰点：打包消息，0 秒扔进 MQ 异步传输通道，直接向前端返回 200 状态码
-        java.util.Map<String, String> msgMap = new java.util.HashMap<>();
+        Map<String, String> msgMap = new HashMap<>();
         msgMap.put("email", email);
         msgMap.put("code", code);
 
         try {
             rabbitTemplate.convertAndSend(
-                    com.fiee.blog.config.RabbitMqConfig.MAIL_CODE_EXCHANGE,
-                    com.fiee.blog.config.RabbitMqConfig.MAIL_CODE_ROUTING_KEY,
+                    MAIL_CODE_EXCHANGE,
+                    MAIL_CODE_ROUTING_KEY,
                     msgMap
             );
         } catch (Exception mqErr) {
             // 容错恢复：MQ 崩溃时擦除 Redis 防线
             redisUtils.delete(codeKey);
-            throw  new RuntimeException("消息队列投递失败，远端 MQ 中枢无法连通。");
+            throw  new RuntimeException("消息队列投递失败，远端 MQ 无法连通。");
         }
 
         return true;

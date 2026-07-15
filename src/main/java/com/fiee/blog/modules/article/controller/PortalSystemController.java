@@ -1,7 +1,6 @@
 package com.fiee.blog.modules.article.controller;
 
 import com.fiee.blog.common.result.Result;
-import com.fiee.blog.common.storage.StorageSignFactory;
 import com.fiee.blog.common.storage.StorageSignStrategy;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,14 +30,16 @@ public class PortalSystemController {
     @Value("${storage.qiniu.domain}")
     private String domain;
 
+//    @Autowired
+//    private StorageSignFactory factory;
     @Autowired
-    private StorageSignFactory factory;
+    private StorageSignStrategy storageSignStrategy;
 
     @Operation(summary = "获取系统公用对象存储 Host", description = "供前台下载正文、拼接相对路径图片时使用")
     @GetMapping("/oss-host")
     public Result<Map<String, String>> getPublicOSSHost() {
-        StorageSignStrategy strategy = factory.getStrategy();
-        String storageType = strategy.getStorageType();
+//        StorageSignStrategy strategy = factory.getStrategy();
+        String storageType = storageSignStrategy.getStorageType();
         String host;
         if (storageType.equalsIgnoreCase("qiniu")) {
             host = domain;

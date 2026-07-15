@@ -5,19 +5,29 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.StringUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.common.event.FriendLinkChangedEvent;
 import com.fiee.blog.config.RabbitMqConfig;
 import com.fiee.blog.modules.system.entity.FriendLink;
 import com.fiee.blog.modules.system.model.dto.LinkApproveMessage;
 import com.fiee.blog.modules.system.param.LinkQueryParam;
 import com.fiee.blog.modules.system.service.FriendLinkService;
 import com.fiee.blog.modules.system.mapper.FriendLinkMapper;
+import jakarta.annotation.Resource;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
+
+import java.net.URI;
+import java.net.URL;
 import java.util.List;
+
+import static com.fiee.blog.config.RabbitMqConfig.LINK_APPLY_EXCHANGE;
+import static com.fiee.blog.config.RabbitMqConfig.LINK_APPLY_ROUTING_KEY;
 
 /**
 * @author FIEE
@@ -27,9 +37,13 @@ import java.util.List;
 @Service
 public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendLink>
     implements FriendLinkService{
+
     @Autowired
     private RabbitTemplate rabbitTemplate;
     private final RestTemplate restTemplate;
+    @Resource
+    private ApplicationEventPublisher eventPublisher;
+
     public FriendLinkServiceImpl() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
@@ -45,6 +59,72 @@ public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendL
                         .orderByDesc(FriendLink::getSort)
                         .orderByAsc(FriendLink::getCreateTime)
         );
+    }
+    @Transactional(rollbackFor = Exception.class)
+    public boolean updateLinkAndNotify(FriendLink friendLink) {
+        // 1. 🔍 查出修改前的旧数据（用来对比是“单纯改信息”还是“审核通过/拒绝”）
+        FriendLink oldLink = this.getById(friendLink.getId());
+        if (oldLink == null) {
+            return false;
+        }
+
+        // 2. 💾 执行更新操作
+        boolean updated = this.updateById(friendLink);
+
+        // 3. 🎯 如果更新成功，异步发布一个“友链变更事件”
+        if (updated) {
+            eventPublisher.publishEvent(new FriendLinkChangedEvent(this, oldLink, friendLink));
+        }
+
+        return updated;
+    }
+    /**
+     * 申请友链
+     */
+    @Override
+    public boolean applyLink(FriendLink friendLink) {
+        // 1. 核心提取：将用户输入的网址强行提取出干净的 Host 域名
+        String domain;
+        try {
+            String rawUrl = friendLink.getLinkUrl().trim();
+            // 补齐缺少的协议头，防止 java.net.URL 解析报错
+            if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+                rawUrl = "https://" + rawUrl;
+            }
+            URL url = URI.create(rawUrl).toURL();
+            domain = url.getHost().toLowerCase(); // 统一转换为小写，防止大小写绕过（如 aifiee.cn 和 AiFiee.cn）
+        } catch (Exception e) {
+            throw new RuntimeException("友链 URL 格式非法"); // 或者抛出异常提示用户输入的网址有误
+        }
+        // 2. 查重拦截：使用 SQL 的 LIKE 模糊匹配数据库中的域名
+        // 只要数据库里已经包含了这个域名（无论它带不带 http/https 或斜杠），就一网打尽
+        Long count = this.lambdaQuery()
+                .like(FriendLink::getLinkUrl, domain)
+                .count();
+        if (count > 0) {
+            throw new RuntimeException("已有相同的的域名申请在册，如有其他修改请联系站长修改！");
+        }
+        // 强制合规初始化
+        friendLink.setStatus(0); // 0 = 待审核
+        friendLink.setSort(0);   // 默认排序
+        // 3. 规范化清洗落库（可选，建议保持原网址，或将末尾斜杠剃光）
+        String finalUrl = friendLink.getLinkUrl().trim().replaceAll("/+$", "");
+        friendLink.setLinkUrl(finalUrl);
+        boolean saved = this.save(friendLink);
+        // 🎯 核心新增：落库成功后，异步投递信号进 MQ 航道
+        if (saved) {
+            try {
+                rabbitTemplate.convertAndSend(
+                        LINK_APPLY_EXCHANGE,
+                        LINK_APPLY_ROUTING_KEY,
+                        friendLink
+                );
+            } catch (Exception e) {
+                // 记录日志，防止 MQ 服务器临时宕机导致整个用户接口崩溃（保障主业务高可用）
+                log.error("🚨 友链申请成功但投递 MQ 失败: {}");
+            }
+        }
+        return saved;
     }
 
     @Override

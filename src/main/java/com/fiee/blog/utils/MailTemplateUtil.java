@@ -31,14 +31,31 @@ public class MailTemplateUtil {
         }
 
         // 2. 根据状态拟定数据
-        boolean isPass = (status == 1);
-        String themeColor = isPass ? "#10b981" : "#ef4444";
-        String statusText = isPass ? "审批通过 Notice" : "审批未通过 Notice";
-        String statusIcon = isPass ? "✓" : "✗";
-        String statusDesc = isPass ? "已通过 (Active)" : "未通过 (Rejected)";
-        String tips = isPass ? "您的站点已成功在本站友情链接页面上架展示。期待未来更多的技术交流与互访！" 
-                             : "您可以检查贵站的友情链接配置，确保已将本站正确添加后，重新提交申请。期待您的再度加入。";
 
+        String themeColor;
+        String statusText;
+        String statusIcon;
+        String statusDesc;
+        String tips;
+        if (status == 1) {
+            themeColor = "#10b981"; // 翡翠绿
+            statusIcon = "🎉";
+            statusText = "申请审核通过";
+            statusDesc = "已通过审批";
+            tips = "您的站点已成功在本站友情链接页面上架展示。期待未来更多的技术交流与互访！";
+        } else if (status == 2) {
+            themeColor = "#ef4444"; // 珊瑚红
+            statusIcon = "❌";
+            statusText = "申请暂未通过";
+            statusDesc = "未通过审批";
+            tips = "抱歉，由于您的网站暂时无法访问、内容不符或未在贵站先添加本站链接，申请暂被拒绝。欢迎调整后重新提交。";
+        } else {
+            themeColor = "#3b82f6"; // 科技蓝
+            statusIcon = "⚙️";
+            statusText = "友链信息变更";
+            statusDesc = "已同步修改";
+            tips = "提示：管理员已同步优化了您在本站的友链展示信息，请知悉。如有疑问请及时联系我们。";
+        }
         // 3. 🎯 核心：一行代码强力替换全部动态占位符
         return templateContent
                 .replace("${themeColor}", themeColor)

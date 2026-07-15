@@ -35,7 +35,6 @@ public class BlogCommentController {
     @Operation(summary = "查询文章主评论", description = "分页查询文主评论")
     @GetMapping("/public/comment/root-page")
     public Result<IPage<CommentVO>> getRootCommentPage(CommentPageQueryParam queryParam) {
-//        Page<CommentVO> page = commentService.obtainRootCommentPage(queryParam);
         return Result.success(commentService.obtainRootCommentPage(queryParam));
     }
 
@@ -46,7 +45,6 @@ public class BlogCommentController {
     @Operation(summary = "查询文章主评论回复", description = "分页查询文主评论回复")
     @GetMapping("/public/comment/reply-page")
     public Result<IPage<CommentVO>> getReplyPage(ReplyPageQueryParam queryParam) {
-//        Page<CommentVO> page = commentService.obtainReplyPage(queryParam);
         return Result.success(commentService.obtainReplyPage(queryParam));
     }
 

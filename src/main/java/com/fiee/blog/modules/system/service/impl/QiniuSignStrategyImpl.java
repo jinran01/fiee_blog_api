@@ -9,6 +9,7 @@ import com.qiniu.storage.Configuration;
 import com.qiniu.util.Auth;
 import com.qiniu.util.StringMap;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
@@ -16,6 +17,8 @@ import java.util.Map;
 
 @Slf4j
 @Service
+// 🎯 1. 新增条件注解：只有当 yml 中配置 storage.type 为 qiniu 时，该策略类才会注入 Spring 容器
+@ConditionalOnProperty(name = "storage.type", havingValue = "qiniu")
 public class QiniuSignStrategyImpl implements StorageSignStrategy {
 
     private final StorageProperties storageProperties;

@@ -8,7 +8,11 @@ import com.aliyun.oss.model.PolicyConditions;
 import com.fiee.blog.common.storage.StorageProperties;
 import com.fiee.blog.common.storage.StorageSignStrategy;
 import com.fiee.blog.modules.system.model.vo.UploadSignVO;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -18,19 +22,25 @@ import java.util.Map;
 
 @Slf4j
 @Service
+@ConditionalOnProperty(name = "storage.type", havingValue = "aliyun")
 public class AliyunSignStrategyImpl implements StorageSignStrategy {
 
-
-    private final StorageProperties storageProperties;
+    @Autowired
+    private  StorageProperties storageProperties;
     private OSS ossClient; // 🎯 提成成员变量
 
-    public AliyunSignStrategyImpl(StorageProperties storageProperties) {
-        this.storageProperties = storageProperties;
-        // 🎯 在项目启动、注入 Bean 的时候就初始化好客户端，不要放进方法里！
+//    public AliyunSignStrategyImpl(StorageProperties storageProperties) {
+//        this.storageProperties = storageProperties;
+//        // 🎯 在项目启动、注入 Bean 的时候就初始化好客户端，不要放进方法里！
+//        StorageProperties.Aliyun aliyun = storageProperties.getAliyun();
+//        this.ossClient = new OSSClientBuilder().build(aliyun.getEndpoint(), aliyun.getAccessKeyId(), aliyun.getAccessKeySecret());
+//    }
+    // 🎯 2. 使用 @PostConstruct 优雅初始化，符合 Spring 容器生命周期管理
+    @PostConstruct
+    public void init() {
         StorageProperties.Aliyun aliyun = storageProperties.getAliyun();
         this.ossClient = new OSSClientBuilder().build(aliyun.getEndpoint(), aliyun.getAccessKeyId(), aliyun.getAccessKeySecret());
     }
-
     @Override
     public String getStorageType() {
         return "ALIYUN";
@@ -85,8 +95,14 @@ public class AliyunSignStrategyImpl implements StorageSignStrategy {
         } catch (Exception e) {
             log.error("生成OSS签名失败", e);
             throw new RuntimeException("获取上传授权失败");
-        } finally {
+        }
+    }
+    // 🎯 4. 新增：将客户端的关闭行为交给 Spring 容器销毁生命周期，避免连接泄漏
+    @PreDestroy
+    public void destroy() {
+        if (ossClient != null) {
             ossClient.shutdown();
+            log.info("🔌 [签名中心] 阿里云 OSS 签名客户端已安全关闭。");
         }
     }
 }

@@ -32,12 +32,13 @@ public class SaTokenConfig implements WebMvcConfigurer {
                             "/v3/api-docs/**",
                             "/webjars/**",
                             "/doc.html",
-                            "/api/v1/public/**")
+                            "/api/v1/public/**",
+                            "/feed")
                     .check(r -> StpUtil.checkLogin());
 
             // 2. 基于【角色】的动态鉴权逻辑
             SaRouter.match("/**")
-                    .notMatch("/api/v1/sys/login", "/api/v1/sys/register","/favicon.ico", "/error","/api/v1/public/**")
+                    .notMatch("/api/v1/sys/login", "/api/v1/sys/register","/favicon.ico", "/error","/api/v1/public/**","/feed")
                     .check(r -> {
                         // 获取当前请求的路径
                         String currentPath = SaHolder.getRequest().getRequestPath();

@@ -2,36 +2,48 @@ package com.fiee.blog.modules.article.service.impl;
 
 import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.stp.StpUtil;
+import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.common.es.ArticleDocument;
 import com.fiee.blog.modules.article.entity.Article;
 import com.fiee.blog.modules.article.entity.ArticleTag;
-import com.fiee.blog.modules.article.entity.Category;
 import com.fiee.blog.modules.article.entity.Tag;
 import com.fiee.blog.modules.article.mapper.CategoryMapper;
 import com.fiee.blog.modules.article.model.dto.AdjacentArticleDTO;
 import com.fiee.blog.modules.article.model.dto.ArticleDTO;
+import com.fiee.blog.modules.article.model.dto.ArticleSyncSearchDTO;
 import com.fiee.blog.modules.article.model.vo.ArticleDetailVO;
 import com.fiee.blog.modules.article.model.vo.ArticleListVO;
 import com.fiee.blog.modules.article.param.ArticleQueryParam;
 import com.fiee.blog.modules.article.mapper.ArticleMapper;
 import com.fiee.blog.modules.article.service.ArticleService;
 import com.fiee.blog.modules.article.service.ArticleTagService;
-import com.fiee.blog.modules.article.service.CategoryService;
 import com.fiee.blog.modules.article.service.TagService;
 import com.fiee.blog.modules.system.entity.User;
 import com.fiee.blog.modules.system.service.UserService;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.elasticsearch.client.elc.NativeQuery;
+import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
+import org.springframework.data.elasticsearch.core.SearchHits;
+import org.springframework.data.elasticsearch.core.query.HighlightQuery;
+import org.springframework.data.elasticsearch.core.query.highlight.Highlight;
+import org.springframework.data.elasticsearch.core.query.highlight.HighlightField;
+import org.springframework.data.elasticsearch.core.query.highlight.HighlightParameters;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.stream.Collectors;
 
 import static com.fiee.blog.common.constant.CommonConstants.Redis.*;
+import static com.fiee.blog.config.RabbitMqConfig.ARTICLE_SEARCH_EXCHANGE;
+import static com.fiee.blog.config.RabbitMqConfig.ARTICLE_SEARCH_ROUTING_KEY;
 
 /**
 * @author FIEE
@@ -51,7 +63,10 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
     private com.fiee.blog.utils.RedisUtils redisUtils;
     @Autowired
     private CategoryMapper categoryMapper;
-
+    @Autowired
+    private RabbitTemplate rabbitTemplate;
+    @Autowired
+    private ElasticsearchOperations elasticsearchOperations;
 
     /**
      * 保存或发布文章的核心实现
@@ -65,7 +80,6 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
 
         // 获取当前登录的用户 ID 作为创作者
         Long currentUserId = StpUtil.getLoginIdAsLong();
-//        User user = userService.getById(currentUserId);
 
         if (dto.getId() == null) {
             // ================= 新增文章分支 =================
@@ -84,13 +98,14 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             if (!oldArticle.getCreator().equals(currentUserId)) {
                 throw new RuntimeException("安全验证未通过：您无权修改他人的作品");
             }
-
+            // 把原文章的 creator 重新赋给新组装的实体，防止属性丢失
+            article.setCreator(oldArticle.getCreator());
             article.setUpdateTime(LocalDateTime.now());
             // 更新 tb_article 表
             this.updateById(article);
 
             // 清理原有的文章-标签关联关系，用于后续重新绑定
-             articleTagService.remove(new LambdaQueryWrapper<ArticleTag>().eq(ArticleTag::getArticleId, article.getId()));
+            articleTagService.remove(new LambdaQueryWrapper<ArticleTag>().eq(ArticleTag::getArticleId, article.getId()));
         }
 
         // 2. 🎯 处理多对多标签绑定逻辑 (若前端提交了 tags)
@@ -98,6 +113,37 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             this.bindArticleTags(article.getId(), dto.getTags());
         }
 
+        if (article.getStatus() != null && article.getStatus() == 1) {
+            try {
+                // 根据创建者 ID 获取作者昵称（如果你的 DTO 或文章表里没有直接存昵称的话）
+                String authorName = "匿名作者";
+                if (userService != null) {
+                    User user = userService.getById(article.getCreator());
+                    if (user != null) {
+                        authorName = user.getUsername();
+                    }
+                }
+
+                // 组装轻量化的搜索同步 DTO
+                ArticleSyncSearchDTO syncMsg = new ArticleSyncSearchDTO();
+                syncMsg.setId(article.getId());
+                syncMsg.setTitle(article.getTitle());
+                syncMsg.setSummary(article.getSummary());
+                syncMsg.setAuthorName(authorName);
+                // 🎯 这里的 article.getContent() 已经是前端传上来的、存放在 MySQL 中的 OSS 相对路径
+                syncMsg.setOssPath(article.getContent());
+
+                // 发送至 RabbitMQ 交换机
+                rabbitTemplate.convertAndSend(
+                        ARTICLE_SEARCH_EXCHANGE,
+                        ARTICLE_SEARCH_ROUTING_KEY,
+                        syncMsg
+                );
+            } catch (Exception e) {
+                // 🛡️ 仅打印错误日志，绝不因为引入了搜索或 MQ 的异常去导致前面的 MySQL 事务回滚
+                log.error("❌ [文章服务] 发送文章同步消息至 RabbitMQ 失败，文章ID: " + article.getId(), e);
+            }
+        }
         return article.getId();
     }
 
@@ -404,6 +450,80 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             }
 //            log.info("📊 成功将 [{}] 篇博文的最新【收藏数】信号持久化写入数据库。", starSyncCount);
         }
+    }
+
+    /**
+     * 前台搜索文章
+     * @param keyword
+     * @return
+     */
+    public List<ArticleDocument> searchArticles(String keyword) {
+        // 1 & 2. 保持你的高亮标签和字段组装不变...
+        HighlightParameters parameters = HighlightParameters.builder()
+                .withPreTags("<span class='text-pink-500 font-bold'>") // 🎯 换成具体的 Tailwind 类名，避免样式不生效
+                .withPostTags("</span>")
+                .build();
+
+        Highlight highlight = new Highlight(parameters, List.of(
+                new HighlightField("title"),
+                new HighlightField("content")
+        ));
+
+        HighlightQuery highlightQuery = new HighlightQuery(highlight, ArticleDocument.class);
+
+        NativeQuery query = NativeQuery.builder()
+                .withQuery(q -> q
+                        .bool(b -> b
+                                // 🎯 修复核心：使用 List.of() 组装多字段的 matchPhrase 条件
+                                .should(List.of(
+                                        Query.of(q1 -> q1.matchPhrase(m -> m.field("title").query(keyword))),
+                                        Query.of(q2 -> q2.matchPhrase(m -> m.field("content").query(keyword)))
+                                ))
+                                .minimumShouldMatch("1")
+                        )
+                )
+                .withHighlightQuery(highlightQuery)
+                .build();
+
+        SearchHits<ArticleDocument> searchHits = elasticsearchOperations.search(query, ArticleDocument.class);
+
+        // 🎯 核心重写第 6 步：高保真提取，防止截断乱码
+        return searchHits.getSearchHits().stream().map(hit -> {
+            ArticleDocument doc = hit.getContent();
+
+            // 处理标题
+            List<String> highlightTitle = hit.getHighlightField("title");
+            if (highlightTitle != null && !highlightTitle.isEmpty()) {
+                doc.setTitle(highlightTitle.get(0));
+            }
+
+            // 处理正文：不要破坏原有的 doc.content！
+            List<String> highlightContent = hit.getHighlightField("content");
+            if (highlightContent != null && !highlightContent.isEmpty()) {
+                String joinedContent = String.join(" ... ", highlightContent);
+
+                // 🎯 规范化修复三部曲：只洗垃圾，不碰标签
+                joinedContent = joinedContent
+                        // 1. 物理抹除 Markdown 专属的特殊排版碎渣（井号、星号、反引号）
+                        .replaceAll("[#*`]", "")
+
+                        // 2. 只抹除位于行首的 Markdown 引用大于号（?m 代表多行匹配，^ 代表行首），不误伤 HTML 的 >
+                        .replaceAll("(?m)^\\s*>\\s*", "")
+
+                        // 3. 核心修正：只抹除两边是空格的、或者是孤立的破折号/减号（例如文章里的分隔线或连字符）
+                        // 使用断言：确保这个减号前后不是标签里的关键字符（不属于 text-pink-500 或 font-bold）
+                        .replaceAll("(?<!text-pink|font)-(?!500|bold|[a-zA-Z])", "");
+
+                doc.setContent(joinedContent);
+            }else {
+                // 如果正文没匹配到高亮，截取原正文前 150 个字作为大底兜底，确保绝对不会出现空白或乱码
+                if (doc.getContent() != null && doc.getContent().length() > 150) {
+                    doc.setContent(doc.getContent().substring(0, 150) + "...");
+                }
+            }
+
+            return doc;
+        }).collect(Collectors.toList());
     }
 }
 

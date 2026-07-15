@@ -1,6 +1,7 @@
 package com.fiee.blog.modules.article.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.fiee.blog.common.es.ArticleDocument;
 import com.fiee.blog.modules.article.entity.Article;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.fiee.blog.modules.article.model.dto.ArticleDTO;
@@ -8,6 +9,7 @@ import com.fiee.blog.modules.article.model.vo.ArticleDetailVO;
 import com.fiee.blog.modules.article.model.vo.ArticleListVO;
 import com.fiee.blog.modules.article.param.ArticleQueryParam;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -52,5 +54,5 @@ public interface ArticleService extends IService<Article> {
      * 定时缓存持久化
      */
     void syncMetricsCacheToDatabase();
-
+    List<ArticleDocument> searchArticles(String keyword);
 }

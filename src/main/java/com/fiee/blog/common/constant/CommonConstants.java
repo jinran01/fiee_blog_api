@@ -96,6 +96,8 @@ public class CommonConstants {
          * 文章发布趋势和网站访问趋势
          */
         public static final String DASHBOARD_TREND_KEY = "blog:dashboard:trend";
+
+        public static final String RSS_CACHE_KEY = "blog:rss:cache";
     }
 
     /**

@@ -16,4 +16,13 @@ public interface FriendLinkService extends IService<FriendLink> {
     List<FriendLink> listActiveLinks();
 
     IPage<FriendLink> getLinkPage(LinkQueryParam linkQueryParam);
+
+    boolean updateLinkAndNotify(FriendLink friendLink);
+
+    /**
+     * 申请友链
+     * @param friendLink
+     * @return
+     */
+    boolean applyLink(FriendLink friendLink);
 }

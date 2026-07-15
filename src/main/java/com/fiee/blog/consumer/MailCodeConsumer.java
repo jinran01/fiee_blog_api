@@ -5,6 +5,7 @@ import com.fiee.blog.utils.RedisUtils;
 import jakarta.mail.internet.MimeMessage;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -20,16 +21,14 @@ public class MailCodeConsumer {
     private JavaMailSender mailSender;
 
     @Autowired
-    private RedisUtils redisUtils;
-
-    @Autowired
     private TemplateEngine templateEngine;
-
+    @Value("${spring.mail.username}")
+    private String fromEmail;
     /**
      * 听取并处理验证码发信队列消息
      * @param messagePayload 由 RabbitMQ 传输过来的包含 email 和 code 的 JSON 映射载波
      */
-    @RabbitListener(queues = RabbitMqConfig.MAIL_CODE_QUEUE)
+    @RabbitListener(queues = RabbitMqConfig.MAIL_CODE_QUEUE,concurrency = "1")
     public void consumeMailCodeMessage(Map<String, String> messagePayload) {
         if (messagePayload == null || !messagePayload.containsKey("email") || !messagePayload.containsKey("code")) {
             System.err.println("🚨 [信道警告] 抓取到无效的空载波，拒绝执行发信。");
@@ -45,9 +44,9 @@ public class MailCodeConsumer {
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
 
             // ⚠️ 请确保此处的发件箱与你 application.yml 配置文件中声明的 spring.mail.username 像素级对齐
-            helper.setFrom("737796779@qq.com");
+            helper.setFrom(fromEmail,"Fiee's Blog");
             helper.setTo(email);
-            helper.setSubject("【Fiee's Blog】安全主控舱验证码凭证");
+            helper.setSubject("【Fiee's Blog】安全验证码凭证");
 
             // 2. 🎛️ 动态水合渲染：调取 Thymeleaf 模板引擎，定位 src/main/resources/templates/mail_template.html
             Context context = new Context();
