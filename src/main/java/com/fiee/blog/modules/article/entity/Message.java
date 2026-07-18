@@ -30,7 +30,7 @@ public class Message implements Serializable {
     /**
      * 发送者昵称
      */
-    private String username;
+    private String nickname;
 
     /**
      * 头像相对路径或Emoji

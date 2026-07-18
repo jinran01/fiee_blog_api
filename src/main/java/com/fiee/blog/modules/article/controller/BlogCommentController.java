@@ -52,7 +52,7 @@ public class BlogCommentController {
      * 🚀 2. [强鉴权端点] 部署发射新评论 / 新回复 (一、二级合并通用接口)
      * 强强咬合前台身份令牌，防止越权伪造昵称
      */
-
+    @Log(value = "发送评论")
     @Operation(summary = "发送评论", description = "发送评论")
     @AccessLimit(seconds =  60, maxCount = 3)
     @PostMapping("/auth/comment/launch")

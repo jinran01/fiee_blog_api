@@ -7,6 +7,7 @@ import com.aliyun.oss.model.MatchMode;
 import com.aliyun.oss.model.PolicyConditions;
 import com.fiee.blog.common.storage.StorageProperties;
 import com.fiee.blog.common.storage.StorageSignStrategy;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.model.vo.UploadSignVO;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -94,7 +95,7 @@ public class AliyunSignStrategyImpl implements StorageSignStrategy {
 //            return respMap;
         } catch (Exception e) {
             log.error("生成OSS签名失败", e);
-            throw new RuntimeException("获取上传授权失败");
+            throw new BusinessException("获取上传授权失败");
         }
     }
     // 🎯 4. 新增：将客户端的关闭行为交给 Spring 容器销毁生命周期，避免连接泄漏

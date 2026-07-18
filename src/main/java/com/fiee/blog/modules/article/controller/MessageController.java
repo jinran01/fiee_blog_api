@@ -69,7 +69,7 @@ public class MessageController {
      * 1. 广播发射新留言 (需要鉴权拦截)
      * 拦截器或Security会自动从 Header [Authorization] 中解析出登录人身份
      */
-
+    @Log("发送留言")
     @Operation(summary = "前台发送留言")
     @AccessLimit(seconds =  60, maxCount = 3)
     @PostMapping("/message/launch")

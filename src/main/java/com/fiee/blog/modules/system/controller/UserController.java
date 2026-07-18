@@ -50,6 +50,7 @@ public class UserController {
         return Result.success(loginVO);
     }
 
+    @Log(value = "注册用户")
     @AccessLimit(seconds = 60, maxCount = 1)
     @PostMapping("/register")
     public Result<Boolean> register(@Validated @RequestBody RegisterDTO registerDTO) {
@@ -62,7 +63,6 @@ public class UserController {
      */
     @Operation(summary = "获取用户列表")
     @Parameter
-    @Log(value = "获取用户列表")
     @GetMapping("/user/list")
     public Result<IPage<UserVO>> getUserList(UserQueryParam param) {
         IPage<UserVO> userPage = userService.getUserPage(param);

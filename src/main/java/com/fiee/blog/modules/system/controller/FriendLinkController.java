@@ -36,6 +36,7 @@ public class FriendLinkController {
     /**
      * 前台用户自主申请友链（默认进入待审核状态）
      */
+    @Log("友链申请")
     @AccessLimit(seconds = 60, maxCount = 1)
     @Operation(summary = "前台友链申请")
     @PostMapping("/public/links/apply")
@@ -59,6 +60,7 @@ public class FriendLinkController {
     /**
      * 管理员审核或修改友链信息
      */
+    @Log("修改友链信息")
     @AccessLimit(seconds = 60, maxCount = 10)
     @Operation(summary = "后台修改友链信息")
     @PutMapping("/links/update")

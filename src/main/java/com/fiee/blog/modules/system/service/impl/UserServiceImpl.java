@@ -7,7 +7,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.fiee.blog.exception.CustomException;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.article.entity.Article;
 import com.fiee.blog.modules.article.mapper.ArticleMapper;
 import com.fiee.blog.modules.system.entity.Role;
@@ -27,6 +27,7 @@ import com.fiee.blog.modules.system.service.UserRoleService;
 import com.fiee.blog.modules.system.service.UserService;
 import com.fiee.blog.utils.IpUtils;
 import com.fiee.blog.utils.RedisUtils;
+import jakarta.validation.Validator;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,10 +42,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
-import static com.fiee.blog.config.RabbitMqConfig.MAIL_CODE_EXCHANGE;
+
 import static com.fiee.blog.config.RabbitMqConfig.MAIL_CODE_ROUTING_KEY;
+import static com.fiee.blog.config.RabbitMqConfig.MAIL_EXCHANGE;
 
 
 /**
@@ -67,6 +70,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     private RedisUtils redisUtils;
     @Autowired
     private RabbitTemplate rabbitTemplate;
+    @Autowired
+    private Validator validator;
 
     private static final String CODE_PREFIX = "USER_BIND:CODE:";
     @Override
@@ -81,18 +86,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         // 2. 账号存在性校验
         if (user == null) {
             // 为了安全，生产环境通常提示“用户名或密码错误”，这里写具体方便你调试
-            throw new RuntimeException("用户名或密码错误");
+            throw new BusinessException(401,"用户名或密码错误");
         }
 
         // 3. 账号状态校验 (0-禁用，1-正常)
         if (user.getStatus() == 0) {
-            throw new RuntimeException("该账号已被禁用，请联系管理员");
+            throw new BusinessException(403,"该账号已被禁用，请联系管理员");
         }
         // 4. 核心：密码 BCrypt 强哈希校验
         // loginDTO.password() 是前端传来的明文，user.getPassword() 是数据库存的密文
         boolean isPasswordMatch = BCrypt.checkpw(loginDTO.password(), user.getPassword());
         if (!isPasswordMatch) {
-            throw new RuntimeException("用户名或密码错误");
+            throw new BusinessException(401,"用户名或密码错误");
         }
 
         // 5. 密码正确，调用 Sa-Token 框架执行登录
@@ -129,7 +134,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         );
 
         if (!"1".equals(allowRegister.getConfigValue())) {
-            throw new CustomException(403,"当前站点已关闭新用户自主注册通道，请联系管理员开户");
+            throw new BusinessException(403,"当前站点已关闭新用户自主注册通道，请联系管理员开户");
         }
 
         // 2. 唯一性校验：检查用户名是否已被注册
@@ -137,7 +142,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
                 new LambdaQueryWrapper<User>().eq(User::getUsername, registerDTO.getUsername())
         );
         if (countByUsername > 0) {
-            throw new CustomException(400, "该用户名已被占用");
+            throw new BusinessException(400, "该用户名已被占用");
         }
 
         // 3. 唯一性校验：检查邮箱是否已被绑定
@@ -155,6 +160,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         // 4. 组装实体并加密密码
         User user = new User();
         user.setUsername(registerDTO.getUsername());
+        //随机设置nickname
+        String randomSuffix = UUID.randomUUID().toString().substring(0, 6); // 截取 UUID 前 4 位
+        user.setNickname("fiee_" + randomSuffix);
         // 🔒 使用 BCrypt 进行安全哈希加盐加密，拒绝明文落库
         user.setPassword(BCrypt.hashpw(registerDTO.getPassword()));
         user.setAvatar(defaultAvatar.getConfigValue());
@@ -182,14 +190,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         // 1. 验证目标用户存在性
         User user = this.getById(resetDTO.getId());
         if (user == null) {
-            throw new RuntimeException("重置密码失败：目标用户已被注销或不存在");
+            throw new BusinessException(400,"重置密码失败：账号信息无效或已被锁定");
         }
 
         // 2. 🛡️ 安全验证阻断：防止他人强行重置超级管理员 admin 密码，只能由其本人在“个人中心”自主修改
         if ("admin".equals(user.getUsername())) {
             Long currentUserId = StpUtil.getLoginIdAsLong();
             if (!user.getId().equals(currentUserId)) {
-                throw new RuntimeException("安全限制：禁止由他人强制重置内置超级管理员(admin)的密码！");
+                throw new BusinessException(403,"安全限制：禁止由他人强制重置内置超级管理员(admin)的密码！");
             }
         }
 
@@ -227,7 +235,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         // 2. 联表查询该用户的完整信息
         User user = this.getById(currentUserId);
         if (user == null) {
-            throw new RuntimeException("读取个人资料失败：当前账户已被系统强制注销或不存在");
+            throw new BusinessException(400,"读取个人资料失败：账号信息无效或已被锁定");
         }
 
         // 3. 转换并封装成 VO
@@ -257,7 +265,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         Long currentUserId = StpUtil.getLoginIdAsLong();
         User user = this.getById(currentUserId);
         if (user == null) {
-            throw new RuntimeException("更新失败：当前登录状态已失效");
+            throw new BusinessException(401,"更新失败：当前登录状态已失效");
         }
 
         // 修改更新字段
@@ -281,18 +289,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         Long currentUserId = StpUtil.getLoginIdAsLong();
         User user = this.getById(currentUserId);
         if (user == null) {
-            throw new RuntimeException("修改密码失败：登录状态已失效");
+            throw new BusinessException(401,"修改密码失败：登录状态已失效");
         }
 
         // 1. 安全校验：使用 BCrypt 安全比对原密码（防止明文碰撞）
         // ⚠️ 说明：如果您的项目使用 MD5 加密，可以使用对应 MD5 比对。这里采用 Sa-Token 标准推荐的 BCrypt
         if (!BCrypt.checkpw(passwordDTO.getOldPassword(), user.getPassword())) {
-            throw new RuntimeException("验证失败：原密码（旧密码）输入错误");
+            throw new BusinessException(403,"验证失败：原密码（旧密码）输入错误");
         }
 
         // 2. 规则校验：新旧密码不能相同
         if (passwordDTO.getOldPassword().equals(passwordDTO.getNewPassword())) {
-            throw new RuntimeException("安全限制：新密码不能与原密码相同");
+            throw new BusinessException(400,"安全限制：新密码不能与原密码相同");
         }
 
         // 3. 加密新密码落库
@@ -312,10 +320,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     @Transactional(rollbackFor = Exception.class)
     public void saveOrUpdateUser(UserDTO userDTO) {
         if (userDTO.getUsername() == null || userDTO.getUsername().trim().isEmpty()) {
-            throw new RuntimeException("操作受阻：登录账号(Username)不能为空");
+            throw new BusinessException(400,"操作受阻：登录账号(Username)不能为空");
         }
         if (userDTO.getNickname() == null || userDTO.getNickname().trim().isEmpty()) {
-            throw new RuntimeException("操作受阻：用户昵称(Nickname)不能为空");
+            throw new BusinessException(400,"操作受阻：用户昵称(Nickname)不能为空");
         }
 
         String trimmedUsername = userDTO.getUsername().trim();
@@ -327,7 +335,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             query.ne(User::getId, userDTO.getId()); // 若为编辑，排除主键自身
         }
         if (this.count(query) > 0) {
-            throw new RuntimeException("操作受阻：登录账号 \"" + trimmedUsername + "\" 已被他人占用");
+            throw new BusinessException(400,"操作受阻：登录账号 \"" + trimmedUsername + "\" 已被他人占用");
         }
 
         User user = new User();
@@ -337,7 +345,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         if (userDTO.getId() == null) {
             // A. 新增场景：初始密码必填，执行散列哈希
             if (userDTO.getPassword() == null || userDTO.getPassword().trim().isEmpty()) {
-                throw new RuntimeException("安全限制：新增用户初始密码不能为空");
+                throw new BusinessException("安全限制：新增用户初始密码不能为空");
             }
             user.setPassword(BCrypt.hashpw(userDTO.getPassword().trim(), BCrypt.gensalt()));
             user.setStatus(1); // 默认启用状态
@@ -348,7 +356,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             // B. 编辑场景：如果传入新密码则重新加密替换，否则保留老加密密码不作干涉
             User oldUser = this.getById(userDTO.getId());
             if (oldUser == null) {
-                throw new RuntimeException("保存失败：目标编辑用户数据流失");
+                throw new BusinessException(400,"保存失败：目标用户无效或者已被锁定");
             }
             if (userDTO.getPassword() != null && !userDTO.getPassword().trim().isEmpty()) {
                 user.setPassword(BCrypt.hashpw(userDTO.getPassword().trim(), BCrypt.gensalt()));
@@ -385,12 +393,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     public void deleteUser(Long id) {
         User user = this.getById(id);
         if (user == null) {
-            throw new RuntimeException("注销失败：目标注销用户不复存在");
+            throw new BusinessException(400,"注销失败：目标用户无效或已被锁定");
         }
 
         // 🎯 核心点：内置系统管理员硬编码阻断物理注销，捍卫系统鲁棒性底线
         if (Objects.equals(user.getUsername(), "admin")) {
-            throw new RuntimeException("安全限制：内置系统超级管理员账户(admin)禁止被注销或物理清除！");
+            throw new BusinessException(403,"安全限制：内置系统超级管理员账户(admin)禁止被注销或物理清除！");
         }
 
         // 1. 清理 tb_user_role 用户-角色关系
@@ -412,12 +420,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     public void changeUserStatus(Long id, Integer status) {
         User user = this.getById(id);
         if (user == null) {
-            throw new RuntimeException("更新失败：目标配置用户已被注销");
+            throw new BusinessException(400,"更新失败：目标用户无效或已被锁定");
         }
 
         // 🎯 核心点：禁止封禁或禁用超级管理员系统默认神置角色
         if (Objects.equals(user.getUsername(), "admin") && status == 0) {
-            throw new RuntimeException("安全限制：内置系统超级管理员账户(admin)处于最高授权底线，禁止被禁用！");
+            throw new BusinessException(403,"安全限制：内置系统超级管理员账户(admin)处于最高授权底线，禁止被禁用！");
         }
 
         user.setStatus(status);
@@ -448,7 +456,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
 
                 // 强制防御拦截：验证码空、或不匹配直接打回阻断
                 if (cachedCode == null || !cachedCode.equals(dto.getEmailCode())) {
-                    throw new RuntimeException("验证码错误！");
+                    throw new BusinessException(400,"验证码错误！");
                 }
 
                 // 校验成功，就地物理擦除该验证码，防止被二次重放注入
@@ -489,14 +497,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
 
         try {
             rabbitTemplate.convertAndSend(
-                    MAIL_CODE_EXCHANGE,
+                    MAIL_EXCHANGE,
                     MAIL_CODE_ROUTING_KEY,
                     msgMap
             );
         } catch (Exception mqErr) {
             // 容错恢复：MQ 崩溃时擦除 Redis 防线
             redisUtils.delete(codeKey);
-            throw  new RuntimeException("消息队列投递失败，远端 MQ 无法连通。");
+            throw  new BusinessException(500,"消息队列投递失败，远端 MQ 无法连通。");
         }
 
         return true;

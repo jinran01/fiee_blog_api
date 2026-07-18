@@ -23,6 +23,12 @@ public interface UserService extends IService<User> {
      * @return
      */
     RespLoginVO login(ReqLoginDTO loginDTO);
+
+    /**
+     * 用户注册
+     * @param registerDTO
+     * @return
+     */
     boolean register(RegisterDTO registerDTO);
     /**
      * 分页查询用户列表

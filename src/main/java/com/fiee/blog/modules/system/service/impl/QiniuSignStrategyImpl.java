@@ -2,6 +2,7 @@ package com.fiee.blog.modules.system.service.impl;
 
 import com.fiee.blog.common.storage.StorageProperties;
 import com.fiee.blog.common.storage.StorageSignStrategy;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.model.vo.UploadSignVO;
 
 import com.qiniu.common.Zone;
@@ -84,7 +85,7 @@ public class QiniuSignStrategyImpl implements StorageSignStrategy {
 
         } catch (Exception e) {
             log.error("生成七牛云Token失败", e);
-            throw new RuntimeException("获取上传授权失败");
+            throw new BusinessException("获取上传授权失败");
         }
     }
 }

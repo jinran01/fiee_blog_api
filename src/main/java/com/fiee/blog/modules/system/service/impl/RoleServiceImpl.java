@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.entity.Role;
 import com.fiee.blog.modules.system.entity.RoleMenu;
 import com.fiee.blog.modules.system.entity.RolePermission;
@@ -72,10 +73,10 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
     @Transactional(rollbackFor = Exception.class)
     public void saveOrUpdateRole(Role role) {
         if (role.getRoleName() == null || role.getRoleName().trim().isEmpty()) {
-            throw new RuntimeException("提交失败：角色名称不能为空");
+            throw new BusinessException("提交失败：角色名称不能为空");
         }
         if (role.getRoleCode() == null || role.getRoleCode().trim().isEmpty()) {
-            throw new RuntimeException("提交失败：角色标识(Role Code)不能为空");
+            throw new BusinessException("提交失败：角色标识(Role Code)不能为空");
         }
 
         String trimmedName = role.getRoleName().trim();
@@ -90,7 +91,7 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
             codeQuery.ne(Role::getId, role.getId()); // 若是修改，排除当前行自身主键
         }
         if (this.count(codeQuery) > 0) {
-            throw new RuntimeException("操作受限：角色标识 \"" + trimmedCode + "\" 已经被占用");
+            throw new BusinessException("操作受限：角色标识 \"" + trimmedCode + "\" 已经被占用");
         }
 
         // 2. 拦截重复的 roleName 角色名称
@@ -100,7 +101,7 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
             nameQuery.ne(Role::getId, role.getId());
         }
         if (this.count(nameQuery) > 0) {
-            throw new RuntimeException("操作受限：角色名称 \"" + trimmedName + "\" 已经存在，请换一个名称");
+            throw new BusinessException("操作受限：角色名称 \"" + trimmedName + "\" 已经存在，请换一个名称");
         }
 
         this.saveOrUpdate(role);
@@ -114,12 +115,12 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
     public void deleteRole(Long id) {
         Role role = this.getById(id);
         if (role == null) {
-            throw new RuntimeException("删除受阻：当前角色数据流失或不存在");
+            throw new BusinessException("删除受阻：当前角色数据流失或不存在");
         }
 
         // 🎯 核心点：禁止物理删除超级管理员系统神置角色，维护系统安全底线
         if (Objects.equals(role.getRoleCode(), "admin")) {
-            throw new RuntimeException("系统安全保护：内置系统管理员角色(admin)禁止被卸载删除！");
+            throw new BusinessException("系统安全保护：内置系统管理员角色(admin)禁止被卸载删除！");
         }
 
         // 1. 清理 tb_role_menu 角色-菜单中间映射关系
@@ -150,7 +151,7 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
         // 1. 前置验证角色存在性
         Role role = this.getById(roleId);
         if (role == null) {
-            throw new RuntimeException("配置失败：目标角色不存在");
+            throw new BusinessException("配置失败：目标角色不存在");
         }
 
         // 2. 物理清除该角色原先名下的所有关联配置记录
@@ -190,7 +191,7 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
         // 1. 前置验证角色存在性
         Role role = this.getById(roleId);
         if (role == null) {
-            throw new RuntimeException("配置失败：目标角色不存在");
+            throw new BusinessException("配置失败：目标角色不存在");
         }
 
         // 2. 物理清除该角色原先名下的所有授权记录

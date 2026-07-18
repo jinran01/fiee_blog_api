@@ -13,6 +13,6 @@ public class MessageQueryParams extends BasePageParam {
     private Integer pageSize = 10;
     
     // 模糊检索过滤字段
-    private String username;
+    private String nickname;
     private String content;
 }

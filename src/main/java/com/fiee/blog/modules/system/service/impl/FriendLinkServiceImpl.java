@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fiee.blog.common.event.FriendLinkChangedEvent;
 import com.fiee.blog.config.RabbitMqConfig;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.entity.FriendLink;
 import com.fiee.blog.modules.system.model.dto.LinkApproveMessage;
 import com.fiee.blog.modules.system.param.LinkQueryParam;
@@ -26,8 +27,9 @@ import java.net.URI;
 import java.net.URL;
 import java.util.List;
 
-import static com.fiee.blog.config.RabbitMqConfig.LINK_APPLY_EXCHANGE;
-import static com.fiee.blog.config.RabbitMqConfig.LINK_APPLY_ROUTING_KEY;
+import static com.fiee.blog.config.RabbitMqConfig.LINK_MAIL_ROUTING_KEY;
+import static com.fiee.blog.config.RabbitMqConfig.MAIL_EXCHANGE;
+
 
 /**
 * @author FIEE
@@ -94,7 +96,7 @@ public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendL
             URL url = URI.create(rawUrl).toURL();
             domain = url.getHost().toLowerCase(); // 统一转换为小写，防止大小写绕过（如 aifiee.cn 和 AiFiee.cn）
         } catch (Exception e) {
-            throw new RuntimeException("友链 URL 格式非法"); // 或者抛出异常提示用户输入的网址有误
+            throw new BusinessException("友链 URL 格式非法"); // 或者抛出异常提示用户输入的网址有误
         }
         // 2. 查重拦截：使用 SQL 的 LIKE 模糊匹配数据库中的域名
         // 只要数据库里已经包含了这个域名（无论它带不带 http/https 或斜杠），就一网打尽
@@ -102,7 +104,7 @@ public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendL
                 .like(FriendLink::getLinkUrl, domain)
                 .count();
         if (count > 0) {
-            throw new RuntimeException("已有相同的的域名申请在册，如有其他修改请联系站长修改！");
+            throw new BusinessException("已有相同的的域名申请在册，如有其他修改请联系站长修改！");
         }
         // 强制合规初始化
         friendLink.setStatus(0); // 0 = 待审核
@@ -115,8 +117,8 @@ public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendL
         if (saved) {
             try {
                 rabbitTemplate.convertAndSend(
-                        LINK_APPLY_EXCHANGE,
-                        LINK_APPLY_ROUTING_KEY,
+                        MAIL_EXCHANGE,
+                        LINK_MAIL_ROUTING_KEY,
                         friendLink
                 );
             } catch (Exception e) {
@@ -171,8 +173,8 @@ public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendL
                                     link.getEmail(), link.getLinkName(), 1, "系统检测到互访链接，已自动上架您的友链，祝站长越办越好！"
                             );
                             rabbitTemplate.convertAndSend(
-                                    RabbitMqConfig.LINK_APPROVE_EXCHANGE,
-                                    RabbitMqConfig.LINK_APPROVE_ROUTING_KEY,
+                                    MAIL_EXCHANGE,
+                                    LINK_MAIL_ROUTING_KEY,
                                     message
                             );
                         }
@@ -182,8 +184,8 @@ public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendL
                                 link.getEmail(), link.getLinkName(), 0, "系统未检测到有效互访链接"
                         );
                         rabbitTemplate.convertAndSend(
-                                RabbitMqConfig.LINK_APPROVE_EXCHANGE,
-                                RabbitMqConfig.LINK_APPROVE_ROUTING_KEY,
+                                MAIL_EXCHANGE,
+                                LINK_MAIL_ROUTING_KEY,
                                 message
                         );
                     }

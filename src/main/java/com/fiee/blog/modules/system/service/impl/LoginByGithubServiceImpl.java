@@ -5,6 +5,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.entity.Role;
 import com.fiee.blog.modules.system.entity.User;
 import com.fiee.blog.modules.system.entity.UserRole;
@@ -107,7 +108,7 @@ public class LoginByGithubServiceImpl {
             }
             if (one != null) {
                 if (one.getStatus() == 0) {
-                    throw new RuntimeException("该账号已被禁用，请联系管理员");
+                    throw new BusinessException(403,"该账号已被禁用，请联系管理员");
                 }
                 StpUtil.login(one.getId());
                 //从当前线程上下文中获取全局 Request 对象

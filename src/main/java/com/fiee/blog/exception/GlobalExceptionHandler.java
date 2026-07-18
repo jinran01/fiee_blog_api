@@ -5,6 +5,8 @@ import cn.dev33.satoken.exception.NotPermissionException;
 import cn.dev33.satoken.exception.NotRoleException;
 import com.fiee.blog.common.result.Result;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -31,7 +33,6 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(NotRoleException.class)
     public Result<Void> handleNotRoleException(NotRoleException e) {
-        log.warn("越权访问，缺少角色: {}", e.getRole());
         return Result.fail(403, "权限不足：您没有访问该资源的管理员角色");
     }
 
@@ -40,7 +41,6 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(NotPermissionException.class)
     public Result<Void> handleNotPermissionException(NotPermissionException e) {
-        log.warn("越权访问，缺少权限码: {}", e.getPermission());
         return Result.fail(403, "权限不足：您无权执行此操作");
     }
 
@@ -72,5 +72,22 @@ public class GlobalExceptionHandler {
         log.error("系统未知内部异常: ", e);
         // 生产环境千万不要把 e.getMessage() 直接返回给前端，可能会暴露 SQL 报错等敏感信息
         return Result.fail(500, "系统繁忙，请稍后再试");
+    }
+    /**
+     * 🎯 拦截 DTO 参数校验不通过抛出的异常
+     */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public Result<Void> handleValidationException(MethodArgumentNotValidException e) {
+        // 1. 拿到所有的错误字段，并提取你在 DTO 上写的 message 自定义提示
+        FieldError fieldError = e.getBindingResult().getFieldError();
+        String defaultMessage = "参数校验失败";
+
+        if (fieldError != null) {
+            // 拿到你在 DTO 上写的 "用户名长度必须在 4-20 位之间"
+            defaultMessage = fieldError.getDefaultMessage();
+        }
+
+        // 2. 包装成你项目统一的失败返回体（假设你的统一返回体是 Result，状态码 400）
+        return Result.fail(400, defaultMessage);
     }
 }

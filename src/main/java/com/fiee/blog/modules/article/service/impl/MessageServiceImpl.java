@@ -50,7 +50,7 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
         User user = userService.getById(Long.valueOf(loginId));
         Message message = new Message();
         message.setUserId(Long.valueOf(loginId));
-        message.setUsername(user.getUsername());
+        message.setNickname(user.getNickname());
         message.setAvatar(user.getAvatar());
         message.setContent(dto.getContent().trim());
 
@@ -101,8 +101,8 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
         if (queryParams.getContent() != null && !queryParams.getContent().trim().isEmpty()) {
             wrapper.like(Message::getContent, queryParams.getContent().trim());
         }
-        if (queryParams.getUsername() != null && !queryParams.getUsername().trim().isEmpty()) {
-            wrapper.like(Message::getUsername, queryParams.getUsername().trim());
+        if (queryParams.getNickname() != null && !queryParams.getNickname().trim().isEmpty()) {
+            wrapper.like(Message::getNickname, queryParams.getNickname().trim());
         }
         wrapper.orderByDesc(Message::getCreateTime);
         return this.page(page, wrapper);

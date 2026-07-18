@@ -25,7 +25,9 @@ public class ArticleDetailVO {
     //作者id
     private Long creator;
     //作者用户名
-    private String username;
+//    private String username;
+    //作者昵称
+    private String nickname;
 
     @Schema(description = "文章正文 (.md 相对路径)")
     private String content;

@@ -2,6 +2,7 @@ package com.fiee.blog.modules.system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.entity.Permission;
 import com.fiee.blog.modules.system.model.vo.PermissionTreeVO;
 import com.fiee.blog.modules.system.param.PermissionQueryParam;
@@ -78,10 +79,10 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
     @Transactional(rollbackFor = Exception.class)
     public void saveOrUpdatePermission(Permission permission) {
         if (permission.getName() == null || permission.getName().trim().isEmpty()) {
-            throw new RuntimeException("提交受阻：权限名称不能为空");
+            throw new BusinessException("提交受阻：权限名称不能为空");
         }
         if (permission.getPermissionCode() == null || permission.getPermissionCode().trim().isEmpty()) {
-            throw new RuntimeException("提交受阻：权限唯一标识(Code)不能为空");
+            throw new BusinessException("提交受阻：权限唯一标识(Code)不能为空");
         }
 
         String trimmedName = permission.getName().trim();
@@ -92,7 +93,7 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
 
         // 1. 防死锁校验：上级父节点不能指向菜单本身
         if (permission.getId() != null && Objects.equals(permission.getId(), permission.getParentId())) {
-            throw new RuntimeException("配置错误：上级权限节点不能选择自身");
+            throw new BusinessException("配置错误：上级权限节点不能选择自身");
         }
 
         // 2. 撞库排重检测
@@ -102,7 +103,7 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
             codeQuery.ne(Permission::getId, permission.getId());
         }
         if (this.count(codeQuery) > 0) {
-            throw new RuntimeException("配置失败：权限唯一代码 \"" + trimmedCode + "\" 已经被注册");
+            throw new BusinessException("配置失败：权限唯一代码 \"" + trimmedCode + "\" 已经被注册");
         }
 
         // 填充规范化拦截方式
@@ -135,7 +136,7 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
     public void deletePermission(Long id) {
         Permission permission = this.getById(id);
         if (permission == null) {
-            throw new RuntimeException("操作受限：该权限节点不存在");
+            throw new BusinessException("操作受限：该权限节点不存在");
         }
 
         // 递归深度清理其下的所有子项

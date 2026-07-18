@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fiee.blog.common.es.ArticleDocument;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.article.entity.Article;
 import com.fiee.blog.modules.article.entity.ArticleTag;
 import com.fiee.blog.modules.article.entity.Tag;
@@ -93,10 +94,10 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             // 校验权限：防止越权修改他人文章
             Article oldArticle = this.getById(dto.getId());
             if (oldArticle == null) {
-                throw new RuntimeException("目标文章不存在或已被移除");
+                throw new BusinessException(404,"目标文章不存在或已被移除");
             }
             if (!oldArticle.getCreator().equals(currentUserId)) {
-                throw new RuntimeException("安全验证未通过：您无权修改他人的作品");
+                throw new BusinessException(403,"安全验证未通过：您无权修改他人的作品");
             }
             // 把原文章的 creator 重新赋给新组装的实体，防止属性丢失
             article.setCreator(oldArticle.getCreator());
@@ -165,7 +166,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         // 1. 查询文章基础实体
         Article article = this.getById(articleId);
         if (article == null) {
-            throw new RuntimeException("该文章数据流失，无法载入编辑");
+            throw new BusinessException(400,"该文章数据流失，无法载入编辑");
         }
         // 从redis中获取文章浏览量
         String views = String.valueOf(redisUtils.<Long>get(KEY_VIEWS + articleId)==null?"0":redisUtils.<Long>get(KEY_VIEWS + articleId));
@@ -181,7 +182,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         ArticleDetailVO detailVO = new ArticleDetailVO();
         BeanUtils.copyProperties(article, detailVO);
         User author = userService.getById(detailVO.getCreator());
-        detailVO.setUsername(author.getUsername());
+        detailVO.setNickname(author.getNickname());
         detailVO.setAvatar(author.getAvatar());
         detailVO.setCategoryName(categoryMapper.selectById(detailVO.getCategoryId()).getCategoryName());
         detailVO.setViews(currentViews != null ? currentViews : article.getViews());
@@ -307,13 +308,13 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         // 1. 查询文章实体是否存在
         Article article = this.getById(id);
         if (article == null) {
-            throw new RuntimeException("目标文章不存在或已被删除");
+            throw new BusinessException("目标文章不存在或已被删除");
         }
 
         // 2. 严格的身份核验（防越权物理破坏他人文章）
         Long currentUserId = StpUtil.getLoginIdAsLong();
         if (!article.getCreator().equals(currentUserId)) {
-            throw new RuntimeException("安全验证未通过：您无权删除他人的作品");
+            throw new BusinessException("安全验证未通过：您无权删除他人的作品");
         }
 
         // 3. 级联清理 tb_article_tag 关联表关系数据

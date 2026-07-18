@@ -3,6 +3,7 @@ package com.fiee.blog.modules.system.service.impl;
 import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.entity.Menu;
 import com.fiee.blog.modules.system.model.vo.MenuTreeVO;
 import com.fiee.blog.modules.system.service.MenuService;
@@ -115,14 +116,14 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, Menu>
     @Transactional(rollbackFor = Exception.class)
     public void saveOrUpdateMenu(Menu menu) {
         if (menu.getTitle() == null || menu.getTitle().trim().isEmpty()) {
-            throw new RuntimeException("提交受阻：菜单标题不能为空");
+            throw new BusinessException("提交受阻：菜单标题不能为空");
         }
         menu.setTitle(menu.getTitle().trim());
 
         // 防御式安全：不能选择自己作为自己的父菜单，防止构建树形结构时陷入无限死循环
         // 🎯 修复：使用 Objects.equals 进行安全比对
         if (menu.getId() != null && Objects.equals(menu.getId(), menu.getParentId())) {
-            throw new RuntimeException("配置错误：上级菜单不能选择菜单本身");
+            throw new BusinessException("配置错误：上级菜单不能选择菜单本身");
         }
         //更新菜单缓存
         redisUtils.delete(ALL_MENU);
@@ -137,7 +138,7 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, Menu>
     public void deleteMenu(Long id) {
         Menu menu = this.getById(id);
         if (menu == null) {
-            throw new RuntimeException("删除受限：目标菜单不复存在");
+            throw new BusinessException("删除受限：目标菜单不复存在");
         }
 
         // 1. 递归深度搜寻并清除名下所有的层级子项

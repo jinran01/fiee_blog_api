@@ -6,6 +6,7 @@ import com.fiee.blog.common.annotation.AccessLimit;
 import com.fiee.blog.common.constant.CommonConstants;
 import com.fiee.blog.common.es.ArticleDocument;
 import com.fiee.blog.common.result.Result;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.utils.RedisUtils;
 
 import com.fiee.blog.modules.article.model.vo.ArticleDetailVO;
@@ -54,7 +55,7 @@ public class PortalArticleController {
 
         // 🛡️ 安全拦截：严防用户通过拼接 ID 手动探针并读取未发布的草稿内容
         if (detail == null || CommonConstants.Status.ARTICLE_PUBLISHED != detail.getStatus()) {
-            throw new RuntimeException("访问被拒绝：文章尚未发布或已被作者下架");
+            throw new BusinessException("访问被拒绝：文章尚未发布或已被作者下架");
         }
 
         // 🎯 极速原子自增：利用 Redis 原子自增该文章的阅读量，完美替代高频 MySQL Update 带来的锁表瓶颈

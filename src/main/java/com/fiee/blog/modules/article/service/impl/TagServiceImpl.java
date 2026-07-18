@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.article.entity.ArticleTag;
 import com.fiee.blog.modules.article.entity.Tag;
 import com.fiee.blog.modules.article.param.TagQueryParam;
@@ -66,7 +67,7 @@ public class TagServiceImpl extends ServiceImpl<TagMapper, Tag>
     @Transactional(rollbackFor = Exception.class)
     public void saveOrUpdateTag(Tag tag) {
         if (tag.getTagName() == null || tag.getTagName().trim().isEmpty()) {
-            throw new RuntimeException("操作受阻：标签名称不能为空");
+            throw new BusinessException("操作受阻：标签名称不能为空");
         }
 
         String trimmedName = tag.getTagName().trim();
@@ -78,7 +79,7 @@ public class TagServiceImpl extends ServiceImpl<TagMapper, Tag>
             wrapper.ne(Tag::getId, tag.getId());
         }
         if (this.count(wrapper) > 0) {
-            throw new RuntimeException("该标签名称 \"" + trimmedName + "\" 已经存在，请勿重复登记");
+            throw new BusinessException("该标签名称 \"" + trimmedName + "\" 已经存在，请勿重复登记");
         }
 
         if (tag.getId() == null) {
@@ -96,7 +97,7 @@ public class TagServiceImpl extends ServiceImpl<TagMapper, Tag>
     public void deleteTag(Long id) {
         Tag tag = this.getById(id);
         if (tag == null) {
-            throw new RuntimeException("删除失败：目标标签已被删除或不存在");
+            throw new BusinessException("删除失败：目标标签已被删除或不存在");
         }
         articleTagService.remove(
                 new LambdaQueryWrapper<ArticleTag>().eq(ArticleTag::getTagId, id)

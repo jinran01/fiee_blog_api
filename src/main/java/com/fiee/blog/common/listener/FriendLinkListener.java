@@ -11,6 +11,9 @@ import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
+import static com.fiee.blog.config.RabbitMqConfig.LINK_MAIL_ROUTING_KEY;
+import static com.fiee.blog.config.RabbitMqConfig.MAIL_EXCHANGE;
+
 @Component
 public class FriendLinkListener {
 
@@ -36,8 +39,8 @@ public class FriendLinkListener {
                         targetEmail, newLink.getLinkName(), 1, "系统检测到互访链接，已自动上架您的友链，祝站长越办越好！"
                 );
                 rabbitTemplate.convertAndSend(
-                        RabbitMqConfig.LINK_APPROVE_EXCHANGE,
-                        RabbitMqConfig.LINK_APPROVE_ROUTING_KEY,
+                        MAIL_EXCHANGE,
+                        LINK_MAIL_ROUTING_KEY,
                         message
                 );
             } else if (newLink.getStatus() == 2) {
@@ -45,8 +48,8 @@ public class FriendLinkListener {
                         targetEmail, newLink.getLinkName(), 2, "抱歉，您的友链申请未通过。原因可能是网站无法访问或内容不符，欢迎调整后重新提交。"
                 );
                 rabbitTemplate.convertAndSend(
-                        RabbitMqConfig.LINK_APPROVE_EXCHANGE,
-                        RabbitMqConfig.LINK_APPROVE_ROUTING_KEY,
+                        MAIL_EXCHANGE,
+                        LINK_MAIL_ROUTING_KEY,
                         message
                 );
             }
@@ -57,8 +60,8 @@ public class FriendLinkListener {
                 targetEmail, newLink.getLinkName(), 3, "提示：管理员已同步优化了您在本站的友链展示信息，请知悉。如有疑问请及时联系我们。"
         );
         rabbitTemplate.convertAndSend(
-                RabbitMqConfig.LINK_APPROVE_EXCHANGE,
-                RabbitMqConfig.LINK_APPROVE_ROUTING_KEY,
+                MAIL_EXCHANGE,
+                LINK_MAIL_ROUTING_KEY,
                 message
         );
     }

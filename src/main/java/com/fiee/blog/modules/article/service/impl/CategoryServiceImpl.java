@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.article.entity.Article;
 import com.fiee.blog.modules.article.entity.Category;
 import com.fiee.blog.modules.article.model.vo.CategoryVO;
@@ -74,7 +75,7 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
     @Transactional(rollbackFor = Exception.class)
     public void saveOrUpdateCategory(Category category) {
         if (category.getCategoryName() == null || category.getCategoryName().trim().isEmpty()) {
-            throw new RuntimeException("操作受阻：分类名称不能为空");
+            throw new BusinessException("操作受阻：分类名称不能为空");
         }
 
         // 自动清洗首尾多余空格
@@ -88,7 +89,7 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
             wrapper.ne(Category::getId, category.getId()); // 修改时排除自己本身
         }
         if (this.count(wrapper) > 0) {
-            throw new RuntimeException("该分类名称 \"" + trimmedName + "\" 已经存在，请换个名字");
+            throw new BusinessException("该分类名称 \"" + trimmedName + "\" 已经存在，请换个名字");
         }
 
         // 填充创建与更新时间
@@ -110,7 +111,7 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
         // 1. 验证目标项存在性
         Category category = this.getById(id);
         if (category == null) {
-            throw new RuntimeException("删除失败：目标分类已被移去或不存在");
+            throw new BusinessException("删除失败：目标分类已被移去或不存在");
         }
 
         // 2. 🎯 安全拦截：检查该分类下是否依然绑定有发布中的文章
@@ -120,7 +121,7 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
                         .eq(Article::getStatus, 1) // 1 代表已发布状态
         );
         if (count > 0) {
-            throw new RuntimeException("操作受阻：该分类下仍绑定有 " + count + " 篇发布中的文章，请先调整相关文章分类后再进行删除");
+            throw new BusinessException("操作受阻：该分类下仍绑定有 " + count + " 篇发布中的文章，请先调整相关文章分类后再进行删除");
         }
         // 3. 物理清除
         this.removeById(id);

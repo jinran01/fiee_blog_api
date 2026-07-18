@@ -16,7 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Component
-@RabbitListener(queues = RabbitMqConfig.LINK_APPLY_QUEUE,concurrency = "1")
+@RabbitListener(queues = RabbitMqConfig.LINK_MAIL_QUEUE,concurrency = "1")
 public class LinkNotifyConsumer {
 
     @Autowired(required = false)

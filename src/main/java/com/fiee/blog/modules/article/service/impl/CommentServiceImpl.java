@@ -5,13 +5,18 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.config.RabbitMqConfig;
+import com.fiee.blog.exception.BusinessException;
+import com.fiee.blog.modules.article.entity.Article;
 import com.fiee.blog.modules.article.entity.Comment;
 import com.fiee.blog.modules.article.model.dto.CommentAuditDTO;
+import com.fiee.blog.modules.article.model.dto.CommentEmailMsgDTO;
 import com.fiee.blog.modules.article.model.dto.CommentSaveDTO;
 import com.fiee.blog.modules.article.model.vo.CommentVO;
 import com.fiee.blog.modules.article.param.CommentPageQueryParam;
 import com.fiee.blog.modules.article.param.CommentQueryParam;
 import com.fiee.blog.modules.article.param.ReplyPageQueryParam;
+import com.fiee.blog.modules.article.service.ArticleService;
 import com.fiee.blog.modules.article.service.CommentService;
 import com.fiee.blog.modules.article.mapper.CommentMapper;
 import com.fiee.blog.modules.system.entity.SysConfig;
@@ -20,7 +25,9 @@ import com.fiee.blog.modules.system.service.SysConfigService;
 import com.fiee.blog.modules.system.service.UserService;
 import com.github.houbb.sensitive.word.core.SensitiveWordHelper;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,10 +43,12 @@ import java.util.stream.Collectors;
 @Service
 public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
     implements CommentService{
-
+    @Autowired
+    private RabbitTemplate rabbitTemplate;
     private final UserService userService;
     private final SysConfigService sysConfigService;
-
+    @Autowired
+    private ArticleService articleService;
     public CommentServiceImpl(UserService userService, SysConfigService sysConfigService) {
         this.userService = userService;
         this.sysConfigService = sysConfigService;
@@ -111,22 +120,26 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean saveCommentOrReply(CommentSaveDTO dto) {
-        long userId = 0L;
+        long userId;
         if (StpUtil.isLogin()){
             Object loginId = StpUtil.getLoginId();
             userId = Long.parseLong(String.valueOf(loginId));
+        }else {
+            throw new BusinessException(401,"用户信息不存在，请重新登录");
         }
         User user = userService.getById(userId);
         Comment comment = new Comment();
         comment.setArticleId(dto.getArticleId());
         comment.setUserId(userId);
-        comment.setUsername(user.getUsername());
+        comment.setNickname(user.getNickname());
         comment.setAvatar(user.getAvatar());
         String cleanContent = SensitiveWordHelper.replace(dto.getContent().trim());
         comment.setContent(cleanContent);
         SysConfig isAuditComment = sysConfigService.getOne(new LambdaQueryWrapper<SysConfig>().eq(SysConfig::getConfigKey, "isAuditComment"));
         comment.setStatus("1".equals(isAuditComment.getConfigValue())?0:1);
-        // 判定是主评论还是子代回复.vue]
+
+        // 判定是主评论还是子代回复
+        Comment targetComment = null; // 留作后续发送邮件时使用
         if (dto.getParentId() == null || dto.getParentId() == 0) {
             // A. 一级主评论
             comment.setParentId(0L);
@@ -136,15 +149,20 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
 
             // 自动嗅探被回复人的属性节点
             if (dto.getReplyCommentId() != null) {
-                Comment targetComment = this.getById(dto.getReplyCommentId());
+                targetComment = this.getById(dto.getReplyCommentId());
                 if (targetComment != null) {
                     comment.setReplyUserId(targetComment.getUserId());
-                    comment.setReplyUsername(targetComment.getUsername());
+                    comment.setReplyNickname(targetComment.getNickname());
                 }
             }
         }
-
-        return this.save(comment);
+        // 1. 执行入库
+        boolean isSaved = this.save(comment);
+        // 2. 入库成功且不需要审核时，投递到 MQ
+        if (isSaved && comment.getStatus() == 1) {
+            triggerCommentEmailNotice(comment, targetComment);
+        }
+        return isSaved;
     }
 
     /**
@@ -154,11 +172,78 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         CommentVO vo = new CommentVO();
         BeanUtils.copyProperties(comment, vo);
         vo.setTime(comment.getCreateTime().toString().replace("T", " ").substring(0, 16));
-        vo.setAuthor(comment.getUsername()); // 咬合前台字段名.vue]
+        vo.setNickname(comment.getNickname()); // 咬合前台字段名.vue]
         return vo;
     }
 
+    private void triggerCommentEmailNotice(Comment comment, Comment targetComment) {
+        //上线更新
+        String articleUrl = "https://www.aifiee.cn/article/" + comment.getArticleId();
+//        String articleUrl = "http://localhost:3000/article/" + comment.getArticleId();
+        CommentEmailMsgDTO mailDto = new CommentEmailMsgDTO();
+        mailDto.setArticleUrl(articleUrl);
+        mailDto.setActiveAuthor(comment.getNickname() + "：");
+        mailDto.setActiveContent(comment.getContent());
 
+        // 🎯 站长/系统管理员邮箱，用来做最后的兜底
+        final String SYSTEM_ADMIN_EMAIL = "260043270@qq.com";
+
+        // ==========================================
+        // 场景 A：一级新评论 -> 通知【这篇文章的作者】
+        // ==========================================
+        if (comment.getParentId() == 0) {
+            // 1. 查出当前文章
+            Article article = articleService.getById(comment.getArticleId());
+            String authorEmail = SYSTEM_ADMIN_EMAIL; // 默认给站长
+            String authorNickname = "博主";
+
+            if (article != null) {
+                // 2. 查出文章作者
+                User articleAuthor = userService.getById(article.getCreator());
+                if (articleAuthor != null && articleAuthor.getEmail() != null && !articleAuthor.getEmail().isEmpty()) {
+                    authorEmail = articleAuthor.getEmail(); // 🎯 找到了真正的文章作者邮箱
+                    authorNickname = articleAuthor.getNickname();
+                }
+            }
+
+            mailDto.setToEmail(authorEmail);
+            mailDto.setSubject("🔔 您的文章有了新的留言！");
+            mailDto.setTitle("🔔 您的文章有了新的留言！");
+            mailDto.setGreeting(String.format("尊敬的 %s：", authorNickname));
+            mailDto.setIntro(String.format("用户 [%s] 在您的文章发表了新评论：", comment.getNickname()));
+
+            rabbitTemplate.convertAndSend(RabbitMqConfig.MAIL_EXCHANGE, RabbitMqConfig.COMMENT_MAIL_ROUTING_KEY, mailDto);
+        }
+        // ==========================================
+        // 场景 B：二级/多级回复 -> 通知【被回复的那个读者或作者】
+        // ==========================================
+        else {
+            if (targetComment != null) {
+                // 直接定位是谁被回复了
+                User replyUser = userService.getById(targetComment.getUserId());
+
+                String targetEmail = null;
+                if (replyUser != null && replyUser.getEmail() != null && !replyUser.getEmail().isEmpty()) {
+                    targetEmail = replyUser.getEmail();
+                } else {
+                    // 如果被回复的人没写邮箱，且被回复的人刚好是文章原作者，则转投站长邮箱处理
+                    targetEmail = SYSTEM_ADMIN_EMAIL;
+                }
+
+                if (targetEmail != null) {
+                    mailDto.setToEmail(targetEmail);
+                    mailDto.setSubject("💬 您在博客的评论收到了新回复！");
+                    mailDto.setTitle("💬 您在博客的评论收收到了新回复！");
+                    mailDto.setGreeting("Hi " + targetComment.getNickname() + "：");
+                    mailDto.setIntro("您之前发表的评论收到了来自 [" + comment.getNickname() + "] 的新回复：");
+                    mailDto.setParentAuthor("您的原评论：");
+                    mailDto.setParentContent(targetComment.getContent());
+
+                    rabbitTemplate.convertAndSend(RabbitMqConfig.MAIL_EXCHANGE, RabbitMqConfig.COMMENT_MAIL_ROUTING_KEY, mailDto);
+                }
+            }
+        }
+    }
 
 
 
@@ -176,8 +261,8 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         if (queryParam.getArticleId() != null) {
             wrapper.eq(Comment::getArticleId, queryParam.getArticleId());
         }
-        if (StringUtils.isNotBlank(queryParam.getUsername())) {
-            wrapper.like(Comment::getUsername, queryParam.getUsername());
+        if (StringUtils.isNotBlank(queryParam.getNickname())) {
+            wrapper.like(Comment::getNickname, queryParam.getNickname());
         }
 
         // 排序规则：待审核(0)排前面，其次按发表时间倒序

@@ -5,6 +5,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.entity.Role;
 import com.fiee.blog.modules.system.entity.User;
 import com.fiee.blog.modules.system.entity.UserRole;
@@ -68,14 +69,11 @@ public class LoginByQQServiceImpl {
         String avatarUrl = userInfo.get("figureurl_qq_2").asText();
 
         // 4. 业务逻辑：查询或注册用户 (复用原有逻辑)
-        User one = userService.getOne(new LambdaQueryWrapper<User>().eq(User::getUsername, "qq_" + openId));
+        User one = userService.getOne(new LambdaQueryWrapper<User>().eq(User::getUsername, openId));
         if (one == null) {
             User user = new User();
-            // 🎯 核心：生成诸如 "wx_7a9d2c4b" 或 "blog_17923415" 这样的优雅用户名
-//            String randomSuffix = UUID.randomUUID().toString().replaceAll("-", "").substring(0, 8);
-//            user.setUsername("wx_" + randomSuffix);
             //TODO优化通过qq登录时注册所生成的username
-            user.setUsername("qq_" + openId);
+            user.setUsername(openId);
             user.setNickname(nickname);
             user.setLoginType(2);
             user.setPassword(BCrypt.hashpw("123456", BCrypt.gensalt()));
@@ -96,10 +94,10 @@ public class LoginByQQServiceImpl {
             userRole.setRoleId(role.getId());
             userRoleService.save(userRole);
             StpUtil.login(user.getId());
-            return new RespLoginVO(StpUtil.getTokenValue(), "qq_" + openId, nickname, avatarUrl,user.getEmail()!=null?user.getEmail():"", user.getPhone()!=null?user.getPhone():"");
+            return new RespLoginVO(StpUtil.getTokenValue(), openId, nickname, avatarUrl,user.getEmail()!=null?user.getEmail():"", user.getPhone()!=null?user.getPhone():"");
         } else {
             if (one.getStatus() == 0) {
-                throw new RuntimeException("该账号已被禁用，请联系管理员");
+                throw new BusinessException(403,"该账号已被禁用，请联系管理员");
             }
 
             StpUtil.login(one.getId());
@@ -113,7 +111,7 @@ public class LoginByQQServiceImpl {
             }
             one.setLastLoginTime(LocalDateTime.now());
             userService.updateById(one);
-            return new RespLoginVO(StpUtil.getTokenValue(), "qq_" + openId, one.getNickname(), one.getAvatar(),one.getEmail()!=null?one.getEmail():"", one.getPhone()!=null?one.getPhone():"");
+            return new RespLoginVO(StpUtil.getTokenValue(), openId, one.getNickname(), one.getAvatar(),one.getEmail()!=null?one.getEmail():"", one.getPhone()!=null?one.getPhone():"");
         }
     }
 }

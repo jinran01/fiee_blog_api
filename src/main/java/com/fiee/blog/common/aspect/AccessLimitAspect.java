@@ -2,7 +2,7 @@ package com.fiee.blog.common.aspect;
 
 
 import com.fiee.blog.common.annotation.AccessLimit;
-import com.fiee.blog.exception.BizException; // 导入你项目的自定义业务异常类
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.utils.RedisUtils; // 🎯 完美咬合你的 Redis 工具类
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -15,7 +15,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import java.lang.reflect.Method;
 import java.util.concurrent.TimeUnit;
 
 @Slf4j
@@ -59,7 +58,7 @@ public class AccessLimitAspect {
                     ip, uri, currentCount, maxCount);
             
             // 💥 直接抛出自定义异常，由你的全局异常处理器 GlobalExceptionHandler 捕获返还给 Nuxt/Vue 前端
-            throw new RuntimeException(accessLimit.message());
+            throw new BusinessException(429,accessLimit.message());
         }
     }
 
