@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 文章列表数据展示对象 (VO)
@@ -33,8 +34,14 @@ public class ArticleListVO {
     @Schema(description = "内容摘要")
     private String summary;
 
+    @Schema(description = "文章标签名称集合")
+    private List<String> tags;
+
     @Schema(description = "文章状态 (0:草稿, 1:已发布)")
     private Integer status;
+
+    @Schema(description = "是否置顶(0:否, 1:是)")
+    private Integer istop;
 
     @Schema(description = "创建者用户ID")
     private Long creator;

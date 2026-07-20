@@ -3,6 +3,7 @@ package com.fiee.blog.modules.article.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.fiee.blog.modules.article.entity.Tag;
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.fiee.blog.modules.article.model.vo.PortalTagVO;
 import com.fiee.blog.modules.article.param.TagQueryParam;
 
 import java.util.List;
@@ -19,6 +20,8 @@ public interface TagService extends IService<Tag> {
      * @return 标签名称 String 列表
      */
     List<String> getAllTagNames();
+
+    List<PortalTagVO> getPortalTagList();
 
     /**
      * 分页及条件过滤检索标签列表

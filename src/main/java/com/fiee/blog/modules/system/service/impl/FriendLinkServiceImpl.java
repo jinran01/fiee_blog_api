@@ -27,8 +27,7 @@ import java.net.URI;
 import java.net.URL;
 import java.util.List;
 
-import static com.fiee.blog.config.RabbitMqConfig.LINK_MAIL_ROUTING_KEY;
-import static com.fiee.blog.config.RabbitMqConfig.MAIL_EXCHANGE;
+import static com.fiee.blog.config.RabbitMqConfig.*;
 
 
 /**
@@ -174,7 +173,7 @@ public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendL
                             );
                             rabbitTemplate.convertAndSend(
                                     MAIL_EXCHANGE,
-                                    LINK_MAIL_ROUTING_KEY,
+                                    LINK_APPROVE_ROUTING_KEY,
                                     message
                             );
                         }
@@ -185,7 +184,7 @@ public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendL
                         );
                         rabbitTemplate.convertAndSend(
                                 MAIL_EXCHANGE,
-                                LINK_MAIL_ROUTING_KEY,
+                                LINK_APPROVE_ROUTING_KEY,
                                 message
                         );
                     }

@@ -33,6 +33,9 @@ public class ArticleDTO {
     @Schema(description = "文章状态 (0:草稿, 1:已发布)")
     private Integer status;
 
+    @Schema(description = "是否置顶(0:否, 1:是)")
+    private Integer istop;
+
     @Schema(description = "文章标签名称集合 (例如: ['Vue3', 'OSS', 'Spring'])")
     private List<String> tags;
 }

@@ -2,8 +2,10 @@ package com.fiee.blog.common.event;
 
 
 import com.fiee.blog.modules.system.entity.FriendLink;
+import lombok.Getter;
 import org.springframework.context.ApplicationEvent;
 
+@Getter
 public class FriendLinkChangedEvent extends ApplicationEvent {
     
     // 携带的旧数据（用于判断状态是否改变，比如原本是 0-待审核，现在变 1-通过）
@@ -17,6 +19,4 @@ public class FriendLinkChangedEvent extends ApplicationEvent {
         this.newLink = newLink;
     }
 
-    public FriendLink getOldLink() { return oldLink; }
-    public FriendLink getNewLink() { return newLink; }
 }

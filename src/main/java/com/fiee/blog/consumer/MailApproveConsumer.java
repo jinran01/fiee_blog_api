@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
-@RabbitListener(queues = RabbitMqConfig.LINK_MAIL_QUEUE,concurrency = "1") // 🎯 监听目标队列
+@RabbitListener(queues = RabbitMqConfig.LINK_APPROVE_QUEUE,concurrency = "1") // 🎯 监听目标队列
 public class MailApproveConsumer {
 
     @Autowired(required = false)

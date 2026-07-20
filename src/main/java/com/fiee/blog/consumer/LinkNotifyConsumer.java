@@ -32,8 +32,6 @@ public class LinkNotifyConsumer {
 
     @RabbitHandler
     public void handleLinkApplyNotification(FriendLink friendLink) {
-        log.info("📡 捕获到一条友链申请事件，准备构建邮件矩阵: {}", friendLink.getLinkName());
-        
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");

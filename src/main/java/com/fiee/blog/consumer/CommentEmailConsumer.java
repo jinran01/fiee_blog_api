@@ -56,7 +56,6 @@ public class CommentEmailConsumer {
             helper.setText(htmlContent, true); // 第二个参数 true 代表发送的是 HTML 格式邮件
             
             mailSender.send(mimeMessage);
-            System.out.println("📬 [MQ评论邮件] 成功使用 HTML 模板投递至：" + message.getToEmail());
 
         } catch (Exception e) {
             System.err.println("❌ 评论邮件 HTML 模板渲染或发送失败：" + e.getMessage());

@@ -2,7 +2,6 @@ package com.fiee.blog.common.listener;
 
 
 import com.fiee.blog.common.event.FriendLinkChangedEvent;
-import com.fiee.blog.config.RabbitMqConfig;
 import com.fiee.blog.modules.system.entity.FriendLink;
 import com.fiee.blog.modules.system.model.dto.LinkApproveMessage;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -11,8 +10,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
-import static com.fiee.blog.config.RabbitMqConfig.LINK_MAIL_ROUTING_KEY;
-import static com.fiee.blog.config.RabbitMqConfig.MAIL_EXCHANGE;
+import static com.fiee.blog.config.RabbitMqConfig.*;
 
 @Component
 public class FriendLinkListener {
@@ -40,7 +38,7 @@ public class FriendLinkListener {
                 );
                 rabbitTemplate.convertAndSend(
                         MAIL_EXCHANGE,
-                        LINK_MAIL_ROUTING_KEY,
+                        LINK_APPROVE_ROUTING_KEY,
                         message
                 );
             } else if (newLink.getStatus() == 2) {
@@ -49,7 +47,7 @@ public class FriendLinkListener {
                 );
                 rabbitTemplate.convertAndSend(
                         MAIL_EXCHANGE,
-                        LINK_MAIL_ROUTING_KEY,
+                        LINK_APPROVE_ROUTING_KEY,
                         message
                 );
             }
@@ -61,7 +59,7 @@ public class FriendLinkListener {
         );
         rabbitTemplate.convertAndSend(
                 MAIL_EXCHANGE,
-                LINK_MAIL_ROUTING_KEY,
+                LINK_APPROVE_ROUTING_KEY,
                 message
         );
     }

@@ -23,4 +23,7 @@ public class ArticleQueryParam extends BasePageParam {
 
     @Schema(description = "文章发布状态 (0:草稿, 1:已发布)")
     private Integer status;
+
+    @Schema(description = "Article tag name")
+    private String tagName;
 }

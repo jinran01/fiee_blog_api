@@ -2,6 +2,7 @@ package com.fiee.blog.modules.article.controller;
 
 import com.fiee.blog.common.constant.CommonConstants;
 import com.fiee.blog.common.result.Result;
+import com.fiee.blog.modules.article.model.vo.PortalTagVO;
 import com.fiee.blog.utils.RedisUtils;
 import com.fiee.blog.modules.article.service.TagService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -31,15 +32,15 @@ public class PortalTagController {
 
     @Operation(summary = "获取全量标签名称集合", description = "配备 Redis 缓存，过期时间 12 小时")
     @GetMapping("/list")
-    public Result<List<String>> getPortalTagList() {
+    public Result<List<PortalTagVO>> getPortalTagList() {
         // 1. 尝试从 Redis 读取
-        List<String> cachedTags = redisUtils.get(CommonConstants.Redis.TAG_LIST_KEY);
+        List<PortalTagVO> cachedTags = redisUtils.get(CommonConstants.Redis.TAG_LIST_KEY);
         if (cachedTags != null) {
             return Result.success(cachedTags);
         }
 
         // 2. 缓存击穿，从数据库读取
-        List<String> dbTags = tagService.getAllTagNames();
+        List<PortalTagVO> dbTags = tagService.getPortalTagList();
         redisUtils.set(CommonConstants.Redis.TAG_LIST_KEY, dbTags, 12, TimeUnit.HOURS);
 
         return Result.success(dbTags);

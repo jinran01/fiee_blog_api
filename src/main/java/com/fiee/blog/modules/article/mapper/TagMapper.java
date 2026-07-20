@@ -2,7 +2,10 @@ package com.fiee.blog.modules.article.mapper;
 
 import com.fiee.blog.modules.article.entity.Tag;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.fiee.blog.modules.article.model.vo.PortalTagVO;
 import org.apache.ibatis.annotations.Mapper;
+
+import java.util.List;
 
 /**
 * @author FIEE
@@ -13,6 +16,7 @@ import org.apache.ibatis.annotations.Mapper;
 @Mapper
 public interface TagMapper extends BaseMapper<Tag> {
 
+    List<PortalTagVO> selectPortalTagList();
 }
 
 

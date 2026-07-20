@@ -3,5 +3,19 @@
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.fiee.blog.modules.article.mapper.TagMapper">
-
+    <select id="selectPortalTagList" resultType="com.fiee.blog.modules.article.model.vo.PortalTagVO">
+        SELECT
+            t.id,
+            t.tag_name,
+            t.tag_name AS name,
+            COUNT(DISTINCT a.id) AS count
+        FROM tb_tag t
+        INNER JOIN tb_article_tag at ON at.tag_id = t.id
+        INNER JOIN tb_article a ON a.id = at.article_id
+        WHERE t.is_deleted = 0
+          AND a.is_deleted = 0
+          AND a.status = 1
+        GROUP BY t.id, t.tag_name
+        ORDER BY count DESC, t.create_time DESC
+    </select>
 </mapper>

@@ -74,7 +74,7 @@ public class CommonConstants {
         /**
          * 前台全量标签列表缓存 Key (极速响应博客首页)
          */
-        public static final String TAG_LIST_KEY = "blog:portal:tag_list";
+        public static final String TAG_LIST_KEY = "blog:portal:tag_list:v2";
 
         /**
          * 控制台首页大屏缓存数据 Key

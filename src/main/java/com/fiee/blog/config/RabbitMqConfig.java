@@ -16,9 +16,13 @@ public class RabbitMqConfig {
     public static final String MAIL_CODE_QUEUE = "blog.mail.code.queue";
     public static final String MAIL_CODE_ROUTING_KEY = "blog.mail.code.routing";
 
-    // 友链队列（合并了申请与审核业务，可在消息体内用字段区分）
+    // 友链申请
     public static final String LINK_MAIL_QUEUE = "blog.mail.link.queue";
     public static final String LINK_MAIL_ROUTING_KEY = "blog.mail.link.routing";
+
+    // 友链审核
+    public static final String LINK_APPROVE_QUEUE = "blog.mail.link.approve.queue";
+    public static final String LINK_APPROVE_ROUTING_KEY = "blog.mail.link.approve.routing";
 
     // 评论/回复通知队列
     public static final String COMMENT_MAIL_QUEUE = "blog.mail.comment.queue";
@@ -65,6 +69,15 @@ public class RabbitMqConfig {
     @Bean
     public Binding bindingLinkMail() {
         return BindingBuilder.bind(linkMailQueue()).to(mailExchange()).with(LINK_MAIL_ROUTING_KEY);
+    }
+    // 绑定审核队列
+    @Bean
+    public Queue linkApproveQueue() {
+        return new Queue(LINK_APPROVE_QUEUE, true);
+    }
+    @Bean
+    public Binding bindingLinkApprove() {
+        return BindingBuilder.bind(linkApproveQueue()).to(mailExchange()).with(LINK_APPROVE_ROUTING_KEY);
     }
 
     @Bean

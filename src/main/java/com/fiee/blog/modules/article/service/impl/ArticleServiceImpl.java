@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.common.constant.CommonConstants;
 import com.fiee.blog.common.es.ArticleDocument;
 import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.article.entity.Article;
@@ -78,6 +79,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         Article article = new Article();
         // 1. 将 DTO 的数据拷贝到 Entity 对象中
         BeanUtils.copyProperties(dto, article);
+        article.setIsTop(dto.getIstop());
 
         // 获取当前登录的用户 ID 作为创作者
         Long currentUserId = StpUtil.getLoginIdAsLong();
@@ -85,6 +87,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         if (dto.getId() == null) {
             // ================= 新增文章分支 =================
             article.setCreator(currentUserId);
+            article.setIsTop(dto.getIstop() == null ? 0 : dto.getIstop());
             article.setCreateTime(LocalDateTime.now());
             article.setUpdateTime(LocalDateTime.now());
             // 写入 tb_article 表
@@ -101,6 +104,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             }
             // 把原文章的 creator 重新赋给新组装的实体，防止属性丢失
             article.setCreator(oldArticle.getCreator());
+            article.setIsTop(dto.getIstop() == null ? oldArticle.getIsTop() : dto.getIstop());
             article.setUpdateTime(LocalDateTime.now());
             // 更新 tb_article 表
             this.updateById(article);
@@ -113,6 +117,8 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         if (dto.getTags() != null && !dto.getTags().isEmpty()) {
             this.bindArticleTags(article.getId(), dto.getTags());
         }
+        redisUtils.delete(CommonConstants.Redis.TAG_LIST_KEY);
+        redisUtils.delete(CommonConstants.Redis.CATEGORY_LIST_KEY);
 
         if (article.getStatus() != null && article.getStatus() == 1) {
             try {
@@ -181,6 +187,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         // 2. 拷贝基础属性
         ArticleDetailVO detailVO = new ArticleDetailVO();
         BeanUtils.copyProperties(article, detailVO);
+        detailVO.setIstop(article.getIsTop());
         User author = userService.getById(detailVO.getCreator());
         detailVO.setNickname(author.getNickname());
         detailVO.setAvatar(author.getAvatar());

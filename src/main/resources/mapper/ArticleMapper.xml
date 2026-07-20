@@ -10,8 +10,11 @@
         <result column="views" property="views"/>
         <result column="create_time" property="createTime"/>
     </resultMap>
+    <resultMap id="ArticleListMap" type="com.fiee.blog.modules.article.model.vo.ArticleListVO" autoMapping="true">
+        <result column="tags" property="tags" typeHandler="com.fiee.blog.common.typehandler.JsonStringListTypeHandler"/>
+    </resultMap>
     <!-- 多表联查关联分类与作者姓名，支持多条件动态模糊检索 -->
-    <select id="selectArticlePage" resultType="com.fiee.blog.modules.article.model.vo.ArticleListVO">
+    <select id="selectArticlePage" resultMap="ArticleListMap">
         SELECT
         a.id,
         a.title,
@@ -20,7 +23,14 @@
         c.category_name,
         a.cover_url,
         a.summary,
+        COALESCE((
+            SELECT JSON_ARRAYAGG(tt.tag_name)
+            FROM tb_article_tag aat
+            INNER JOIN tb_tag tt ON aat.tag_id = tt.id
+            WHERE aat.article_id = a.id
+        ), JSON_ARRAY()) AS tags,
         a.status,
+        a.is_top AS istop,
         a.creator,
         a.views,
         u.nickname AS author_name,
@@ -42,10 +52,20 @@
             <if test="param.status != null">
                 AND a.status = #{param.status}
             </if>
+            <if test="param.tagName != null and param.tagName != ''">
+                AND EXISTS (
+                    SELECT 1
+                    FROM tb_article_tag fat
+                    INNER JOIN tb_tag ft ON fat.tag_id = ft.id
+                    WHERE fat.article_id = a.id
+                      AND ft.is_deleted = 0
+                      AND ft.tag_name = #{param.tagName}
+                )
+            </if>
+            AND a.is_deleted = 0
         </where>
-        and a.is_deleted = 0
         <!-- 默认按创建时间倒序排列 -->
-        ORDER BY a.create_time DESC
+        ORDER BY a.is_top DESC, a.create_time DESC
     </select>
     <!-- 🎯 新增：连表获取标签名称 -->
     <select id="selectTagNamesByArticleId" resultType="java.lang.String">

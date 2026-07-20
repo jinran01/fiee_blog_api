@@ -37,3 +37,4 @@ src/main/resources/application-pro.yaml
 src/main/resources/application-dev.yaml
 src/main/resources/application.yaml
 target
+http_ca.crt

@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.article.entity.ArticleTag;
 import com.fiee.blog.modules.article.entity.Tag;
+import com.fiee.blog.modules.article.model.vo.PortalTagVO;
 import com.fiee.blog.modules.article.param.TagQueryParam;
 import com.fiee.blog.modules.article.service.ArticleTagService;
 import com.fiee.blog.modules.article.service.TagService;
@@ -37,6 +38,11 @@ public class TagServiceImpl extends ServiceImpl<TagMapper, Tag>
         return list.stream()
                 .map(Tag::getTagName)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<PortalTagVO> getPortalTagList() {
+        return baseMapper.selectPortalTagList();
     }
 
     /**
