@@ -3,6 +3,7 @@ package com.fiee.blog.modules.system.service.impl;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.config.AsyncConfig;
 import com.fiee.blog.modules.system.entity.SysLog;
 import com.fiee.blog.modules.system.param.SysLogQueryParam;
 import com.fiee.blog.modules.system.service.SysLogService;
@@ -24,7 +25,7 @@ public class SysLogServiceImpl extends ServiceImpl<SysLogMapper, SysLog>
      * 异步保存操作。
      * 使用 @Async 注解使其由 Spring 异步线程池执行，不占用主业务线程，提高吞吐量。
      */
-    @Async
+    @Async(AsyncConfig.BLOG_ASYNC_EXECUTOR)
     @Override
     public void saveLogAsync(SysLog sysLog) {
         this.save(sysLog);

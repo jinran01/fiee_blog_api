@@ -2,6 +2,7 @@ package com.fiee.blog.common.listener;
 
 
 import com.fiee.blog.common.event.FriendLinkChangedEvent;
+import com.fiee.blog.config.AsyncConfig;
 import com.fiee.blog.modules.system.entity.FriendLink;
 import com.fiee.blog.modules.system.model.dto.LinkApproveMessage;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -18,7 +19,7 @@ public class FriendLinkListener {
     @Autowired
     private RabbitTemplate rabbitTemplate;
 
-    @Async // 🎯 声明为异步方法，发邮件不卡管理员界面
+    @Async(AsyncConfig.BLOG_ASYNC_EXECUTOR) // 🎯 声明为异步方法，发邮件不卡管理员界面
     @EventListener
     public void onFriendLinkChanged(FriendLinkChangedEvent event) {
         FriendLink oldLink = event.getOldLink();

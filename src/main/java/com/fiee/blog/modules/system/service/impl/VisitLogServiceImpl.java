@@ -1,6 +1,7 @@
 package com.fiee.blog.modules.system.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.config.AsyncConfig;
 import com.fiee.blog.modules.system.entity.VisitLog;
 import com.fiee.blog.modules.system.service.VisitLogService;
 import com.fiee.blog.modules.system.mapper.VisitLogMapper;
@@ -25,7 +26,7 @@ public class VisitLogServiceImpl extends ServiceImpl<VisitLogMapper, VisitLog>
     private  RedisUtils redisUtils;
 
 
-    @Async // 🎯 记得在启动类或配置类上加上 @EnableAsync
+    @Async(AsyncConfig.BLOG_ASYNC_EXECUTOR)
     @Override
     public void saveVisitLogAsync(String ip, String province) {
         //一小时内访问不记录访问次数
