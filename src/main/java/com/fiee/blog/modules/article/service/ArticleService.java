@@ -34,6 +34,15 @@ public interface ArticleService extends IService<Article> {
      * @return 详情 VO
      */
     ArticleDetailVO getArticleDetail(Long id);
+
+    /**
+     * 根据文章 ID 获取详情（可控制是否仅限已发布文章、是否自增阅读量）
+     *
+     * @param id             文章ID
+     * @param publishedOnly  是否仅允许读取已发布文章（前台传 true，后台编辑传 false）
+     * @param incrementViews 是否自增阅读量（前台阅读传 true，后台编辑传 false）
+     */
+    ArticleDetailVO getArticleDetail(Long id, boolean publishedOnly, boolean incrementViews);
     /**
      * 🎯 新增：根据 ID 删除文章本体及级联关联关系
      *

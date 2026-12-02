@@ -69,7 +69,11 @@ public class IpUtils {
             ip = request.getRemoteAddr();
         }
         // 处理多级反向代理产生的逗号拼接 IP，取第一个真实的
-        return ip != null && ip.contains(",") ? ip.split(",")[0].trim() : ip;
+        if (ip != null && ip.contains(",")) {
+            ip = ip.split(",")[0].trim();
+        }
+        // 统一将本地 IPv6 回环地址归一化为 127.0.0.1，方便限流与访客统计键统一
+        return "0:0:0:0:0:0:0:1".equals(ip) ? "127.0.0.1" : ip;
     }
 
     /**

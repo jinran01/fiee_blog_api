@@ -54,6 +54,16 @@ public class CommonConstants {
         public static final String ALL_PERMISSION = "blog:sys:all_permission:";
 
         /**
+         * RBAC 接口路由权限规则缓存 Key
+         */
+        public static final String API_ROLE_RULES_KEY = "blog:auth:api_role_rules";
+
+        /**
+         * RBAC 用户角色标识缓存前缀 (后接 userId)
+         */
+        public static final String USER_ROLES_PREFIX = "blog:auth:user_roles:";
+
+        /**
          * 前台全量分类列表缓存 Key (极速响应博客首页)
          */
         public static final String CATEGORY_LIST_KEY = "blog:portal:category_list";
@@ -70,6 +80,16 @@ public class CommonConstants {
          * 前台文章收藏用户
          */
         public static final String KEY_USER_STAR = "blog:article:user_star:";
+
+        /**
+         * 文章互动指标脏集合 Key（Redis Set，仅记录发生过阅读/点赞/收藏变更的 articleId，供定时任务增量落库）
+         */
+        public static final String ARTICLE_METRICS_DIRTY_KEY = "blog:article:metrics_dirty";
+
+        /**
+         * 文章指标定时落库任务的分布式锁 Key（防止集群多实例重复刷库）
+         */
+        public static final String METRICS_SYNC_LOCK_KEY = "blog:lock:metrics_sync";
 
         /**
          * 前台全量标签列表缓存 Key (极速响应博客首页)

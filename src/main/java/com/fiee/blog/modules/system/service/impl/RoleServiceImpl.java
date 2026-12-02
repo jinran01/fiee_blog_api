@@ -33,6 +33,8 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
     private RoleMenuService roleMenuService;
     @Autowired
     private RolePermissionService rolePermissionService;
+    @Autowired
+    private RbacAuthCacheService rbacAuthCacheService;
     /**
      * 条件复合物理分页查询角色列表
      * 🎯 已重构：直接返回 MyBatis-Plus 的 IPage 结果，契合前端 records & total 取值习惯
@@ -104,7 +106,13 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
             throw new BusinessException("操作受限：角色名称 \"" + trimmedName + "\" 已经存在，请换一个名称");
         }
 
+        boolean isUpdate = role.getId() != null;
         this.saveOrUpdate(role);
+        // 角色编码或状态变更时刷新鉴权缓存
+        rbacAuthCacheService.evictApiRoleRulesCache();
+        if (isUpdate) {
+            rbacAuthCacheService.evictUserRolesCacheByRoleId(role.getId());
+        }
     }
 
     /**
@@ -129,6 +137,9 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
         rolePermissionService.remove(new LambdaQueryWrapper<RolePermission>().eq(RolePermission::getRoleId, id));
         // 3. 最终移除角色本身
         this.removeById(id);
+        // 4. 清理鉴权路由规则缓存及受影响用户的角色缓存
+        rbacAuthCacheService.evictApiRoleRulesCache();
+        rbacAuthCacheService.evictUserRolesCacheByRoleId(id);
     }
 
     /**
@@ -209,6 +220,8 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
                 rolePermissionService.save(rp);
             }
         }
+        // 4. 授权变更后立即失效接口权限规则缓存
+        rbacAuthCacheService.evictApiRoleRulesCache();
     }
 }
 

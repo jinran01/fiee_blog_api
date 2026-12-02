@@ -20,6 +20,9 @@ public class PermissionTreeVO {
     @Schema(description = "父节点ID，顶级资源为0")
     private Long parentId;
 
+    @Schema(description = "节点类型 (0-模块分组/目录, 1-真实API路径)")
+    private Integer type;
+
     @Schema(description = "权限名称")
     private String name;
 

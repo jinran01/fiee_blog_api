@@ -23,6 +23,8 @@ import com.fiee.blog.modules.system.entity.SysConfig;
 import com.fiee.blog.modules.system.entity.User;
 import com.fiee.blog.modules.system.service.SysConfigService;
 import com.fiee.blog.modules.system.service.UserService;
+import com.fiee.blog.utils.TransactionAfterCommitUtils;
+import lombok.extern.slf4j.Slf4j;
 import com.github.houbb.sensitive.word.core.SensitiveWordHelper;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -32,7 +34,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -40,6 +46,7 @@ import java.util.stream.Collectors;
 * @description 针对表【tb_comment(文章评论及多级回复管理表)】的数据库操作Service实现
 * @createDate 2026-06-20 20:08:28
 */
+@Slf4j
 @Service
 public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
     implements CommentService{
@@ -75,13 +82,26 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         IPage<CommentVO> resultPage = new Page<>();
         BeanUtils.copyProperties(rootCommentPage, resultPage);
 
-        List<CommentVO> voList = rootCommentPage.getRecords().stream().map(root -> {
+        // 批量统计本页主评论下已审核通过(status = 1)的子回复数，1 条 GROUP BY SQL 替代 N+1 循环查库
+        List<Comment> rootRecords = rootCommentPage.getRecords();
+        Map<Long, Integer> replyCountMap = Collections.emptyMap();
+        if (rootRecords != null && !rootRecords.isEmpty()) {
+            List<Long> rootIds = rootRecords.stream().map(Comment::getId).collect(Collectors.toList());
+            List<Map<String, Object>> countRows = baseMapper.countApprovedRepliesByParentIds(rootIds);
+            replyCountMap = new HashMap<>(countRows.size());
+            for (Map<String, Object> row : countRows) {
+                Object pidObj = row.get("parentId");
+                Object cntObj = row.get("replyCount");
+                if (pidObj instanceof Number pidNum && cntObj instanceof Number cntNum) {
+                    replyCountMap.put(pidNum.longValue(), cntNum.intValue());
+                }
+            }
+        }
+
+        final Map<Long, Integer> finalReplyCountMap = replyCountMap;
+        List<CommentVO> voList = rootRecords.stream().map(root -> {
             CommentVO rootVO = convertToVO(root);
-
-            // 💡 动态解算：实时查出当前主评论名下总共挂载了多少条子代回复，以便前台按需初始化回复分页器
-            Long replyCount = this.count(new LambdaQueryWrapper<Comment>().eq(Comment::getParentId, root.getId()));
-            rootVO.setTotalRepliesCount(replyCount != null ? replyCount.intValue() : 0);
-
+            rootVO.setTotalRepliesCount(finalReplyCountMap.getOrDefault(root.getId(), 0));
             return rootVO;
         }).collect(Collectors.toList());
 
@@ -177,31 +197,31 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
     }
 
     private void triggerCommentEmailNotice(Comment comment, Comment targetComment) {
-        //上线更新
         String articleUrl = "https://www.aifiee.cn/article/" + comment.getArticleId();
-//        String articleUrl = "http://localhost:3000/article/" + comment.getArticleId();
         CommentEmailMsgDTO mailDto = new CommentEmailMsgDTO();
         mailDto.setArticleUrl(articleUrl);
         mailDto.setActiveAuthor(comment.getNickname() + "：");
         mailDto.setActiveContent(comment.getContent());
 
-        // 🎯 站长/系统管理员邮箱，用来做最后的兜底
+        // 站长/系统管理员邮箱，用于文章作者未填邮箱时的兜底通知
         final String SYSTEM_ADMIN_EMAIL = "260043270@qq.com";
+        Article article = articleService.getById(comment.getArticleId());
 
         // ==========================================
         // 场景 A：一级新评论 -> 通知【这篇文章的作者】
         // ==========================================
-        if (comment.getParentId() == 0) {
-            // 1. 查出当前文章
-            Article article = articleService.getById(comment.getArticleId());
-            String authorEmail = SYSTEM_ADMIN_EMAIL; // 默认给站长
-            String authorNickname = "博主";
+        if (comment.getParentId() == null || comment.getParentId() == 0L) {
+            // 自己评论自己的文章不发送邮件提醒
+            if (article != null && Objects.equals(comment.getUserId(), article.getCreator())) {
+                return;
+            }
 
+            String authorEmail = SYSTEM_ADMIN_EMAIL;
+            String authorNickname = "博主";
             if (article != null) {
-                // 2. 查出文章作者
                 User articleAuthor = userService.getById(article.getCreator());
-                if (articleAuthor != null && articleAuthor.getEmail() != null && !articleAuthor.getEmail().isEmpty()) {
-                    authorEmail = articleAuthor.getEmail(); // 🎯 找到了真正的文章作者邮箱
+                if (articleAuthor != null && StringUtils.isNotBlank(articleAuthor.getEmail())) {
+                    authorEmail = articleAuthor.getEmail();
                     authorNickname = articleAuthor.getNickname();
                 }
             }
@@ -212,41 +232,67 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
             mailDto.setGreeting(String.format("尊敬的 %s：", authorNickname));
             mailDto.setIntro(String.format("用户 [%s] 在您的文章发表了新评论：", comment.getNickname()));
 
-            rabbitTemplate.convertAndSend(RabbitMqConfig.MAIL_EXCHANGE, RabbitMqConfig.COMMENT_MAIL_ROUTING_KEY, mailDto);
+            sendCommentEmailAfterCommit(mailDto, "评论");
+            return;
         }
+
         // ==========================================
-        // 场景 B：二级/多级回复 -> 通知【被回复的那个读者或作者】
+        // 场景 B：二级/多级回复 -> 通知【被回复的读者或作者】
         // ==========================================
-        else {
-            if (targetComment != null) {
-                // 直接定位是谁被回复了
-                User replyUser = userService.getById(targetComment.getUserId());
+        Comment parentComment = (targetComment == null) ? this.getById(comment.getParentId()) : null;
+        Long targetUserId = targetComment != null
+                ? targetComment.getUserId()
+                : (comment.getReplyUserId() != null ? comment.getReplyUserId()
+                : (parentComment != null ? parentComment.getUserId() : null));
+        String targetNickname = targetComment != null
+                ? targetComment.getNickname()
+                : (StringUtils.isNotBlank(comment.getReplyNickname()) ? comment.getReplyNickname()
+                : (parentComment != null ? parentComment.getNickname() : "用户"));
+        String targetContent = targetComment != null
+                ? targetComment.getContent()
+                : (parentComment != null ? parentComment.getContent() : "");
 
-                String targetEmail = null;
-                if (replyUser != null && replyUser.getEmail() != null && !replyUser.getEmail().isEmpty()) {
-                    targetEmail = replyUser.getEmail();
-                } else {
-                    // 如果被回复的人没写邮箱，且被回复的人刚好是文章原作者，则转投站长邮箱处理
-                    targetEmail = SYSTEM_ADMIN_EMAIL;
-                }
-
-                if (targetEmail != null) {
-                    mailDto.setToEmail(targetEmail);
-                    mailDto.setSubject("💬 您在博客的评论收到了新回复！");
-                    mailDto.setTitle("💬 您在博客的评论收收到了新回复！");
-                    mailDto.setGreeting("Hi " + targetComment.getNickname() + "：");
-                    mailDto.setIntro("您之前发表的评论收到了来自 [" + comment.getNickname() + "] 的新回复：");
-                    mailDto.setParentAuthor("您的原评论：");
-                    mailDto.setParentContent(targetComment.getContent());
-
-                    rabbitTemplate.convertAndSend(RabbitMqConfig.MAIL_EXCHANGE, RabbitMqConfig.COMMENT_MAIL_ROUTING_KEY, mailDto);
-                }
-            }
+        // 自己回复自己或找不到被回复人时不发送邮件
+        if (targetUserId == null || Objects.equals(comment.getUserId(), targetUserId)) {
+            return;
         }
+
+        User replyUser = userService.getById(targetUserId);
+        String targetEmail = null;
+        if (replyUser != null && StringUtils.isNotBlank(replyUser.getEmail())) {
+            targetEmail = replyUser.getEmail();
+        } else if (article != null && Objects.equals(targetUserId, article.getCreator())) {
+            // 仅当被回复人是文章原作者且未填写邮箱时，才兜底转投站长邮箱；普通读者没填邮箱则跳过
+            targetEmail = SYSTEM_ADMIN_EMAIL;
+        }
+
+        if (StringUtils.isBlank(targetEmail)) {
+            return;
+        }
+
+        mailDto.setToEmail(targetEmail);
+        mailDto.setSubject("💬 您在博客的评论收到了新回复！");
+        mailDto.setTitle("💬 您在博客的评论收到了新回复！");
+        mailDto.setGreeting("Hi " + targetNickname + "：");
+        mailDto.setIntro("您之前发表的评论收到了来自 [" + comment.getNickname() + "] 的新回复：");
+        mailDto.setParentAuthor("您的原评论：");
+        mailDto.setParentContent(targetContent);
+
+        sendCommentEmailAfterCommit(mailDto, "回复");
     }
 
-
-
+    /**
+     * 在数据库事务提交后再投递评论/回复通知邮件，避免事务回滚仍发出幽灵邮件
+     */
+    private void sendCommentEmailAfterCommit(CommentEmailMsgDTO mailDto, String scene) {
+        TransactionAfterCommitUtils.runAfterCommit(() -> {
+            try {
+                rabbitTemplate.convertAndSend(RabbitMqConfig.MAIL_EXCHANGE, RabbitMqConfig.COMMENT_MAIL_ROUTING_KEY, mailDto);
+            } catch (Exception mqErr) {
+                log.error("❌ [评论服务] 事务提交后投递{}邮件消息失败，收件人: {}", scene, mailDto.getToEmail(), mqErr);
+            }
+        });
+    }
     @Override
     public IPage<Comment> getCommentPage(CommentQueryParam queryParam) {
         // 1. 利用 BasePageParam 分页插件快速构建
@@ -275,11 +321,24 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean auditComment(CommentAuditDTO auditDTO) {
-        // 快捷更新状态
+        Comment existing = this.getById(auditDTO.getId());
+        if (existing == null) {
+            return false;
+        }
+        Integer oldStatus = existing.getStatus();
+
+        // 更新审核状态
         Comment comment = new Comment();
         comment.setId(auditDTO.getId());
         comment.setStatus(auditDTO.getStatus());
-        return baseMapper.updateById(comment) > 0;
+        boolean updated = baseMapper.updateById(comment) > 0;
+
+        // 仅当评论从非通过状态审核变更为“通过(1)”时，补发邮件提醒（事务提交后投递 MQ）
+        if (updated && !Objects.equals(oldStatus, 1) && Objects.equals(auditDTO.getStatus(), 1)) {
+            existing.setStatus(1);
+            triggerCommentEmailNotice(existing, null);
+        }
+        return updated;
     }
 
     /**

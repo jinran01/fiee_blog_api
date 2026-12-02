@@ -1,24 +1,59 @@
 package com.fiee.blog.utils;
 
 import jakarta.annotation.Resource;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Redis 高频分布式操作工具类
- * 100% 完整体：支持 String, Hash, Set, ZSet 核心全栈解算线槽
+ * 100% 完整体：支持 String, Hash, Set, ZSet, SCAN, Lua 原子脚本及轻量级分布式锁
  */
 @Component
 public class RedisUtils {
 
+    /**
+     * 分布式锁安全释放脚本（Lua 保证“校验归属 + 删除锁”的原子性）：
+     * 仅当当前锁的值等于传入的 token（即锁仍归本节点持有）时才执行 DEL，
+     * 防止任务超时锁自动过期后，误删掉其他实例刚抢到的新锁。
+     */
+    private static final DefaultRedisScript<Long> UNLOCK_SCRIPT;
+
+    static {
+        UNLOCK_SCRIPT = new DefaultRedisScript<>();
+        UNLOCK_SCRIPT.setResultType(Long.class);
+        UNLOCK_SCRIPT.setScriptText(
+                "if redis.call('GET', KEYS[1]) == ARGV[1] then " +
+                "    return redis.call('DEL', KEYS[1]) " +
+                "else " +
+                "    return 0 " +
+                "end"
+        );
+    }
+
     @Resource
     private RedisTemplate<String, Object> redisTemplate;
+
+    /**
+     * 纯字符串模板：用于 Lua 脚本参数传递、SCAN 扫键与分布式锁，
+     * 避免 Jackson 序列化给字符串/数字附加引号或 @class 导致 Lua tonumber/比较失败。
+     */
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
 
     // ================== 🔌 1. 全局公用基准键槽操作 ==================
 
@@ -72,6 +107,14 @@ public class RedisUtils {
      */
     public void set(String key, Object value, long timeout, TimeUnit unit) {
         redisTemplate.opsForValue().set(key, value, timeout, unit);
+    }
+
+    /**
+     * 🎯 原子初始化写入：仅当 Key 不存在时才写入（不设 TTL，适用于文章阅读量等持久化计数初始化）
+     * 防止高并发首次读取时多个请求互相覆盖计数基数。
+     */
+    public Boolean setIfAbsent(String key, Object value) {
+        return redisTemplate.opsForValue().setIfAbsent(key, value);
     }
 
     /**
@@ -144,10 +187,67 @@ public class RedisUtils {
         return redisTemplate.opsForSet().members(key);
     }
     /**
-     * 🎯 批量检索匹配特定前缀的所有键集合（用于定时计划落库）
+     * 从 Set 集合中原子随机弹出一个元素（消费后即移除）
+     * 适用于“脏集合”消费场景：先弹出再落库，避免落库期间新写入的脏数据被误删。
+     */
+    public Object sPop(String key) {
+        return redisTemplate.opsForSet().pop(key);
+    }
+
+    /**
+     * 🎯 非阻塞游标扫描匹配特定前缀的 Key（使用 SCAN 替代生产禁用的 KEYS *）
+     * 说明：KEYS * 会 O(N) 阻塞 Redis 单线程事件循环；SCAN 分批迭代，对线上服务无阻塞风险。
      */
     public Set<String> keys(String pattern) {
-        return redisTemplate.keys(pattern);
+        Set<String> matchedKeys = new HashSet<>();
+        ScanOptions options = ScanOptions.scanOptions()
+                .match(pattern)
+                .count(200)
+                .build();
+        stringRedisTemplate.execute((RedisCallback<Void>) connection -> {
+            try (Cursor<byte[]> cursor = connection.keyCommands().scan(options)) {
+                while (cursor.hasNext()) {
+                    matchedKeys.add(new String(cursor.next(), StandardCharsets.UTF_8));
+                }
+            }
+            return null;
+        });
+        return matchedKeys;
+    }
+
+    // ================== ⚡ 6. Lua 原子脚本与轻量级分布式锁 ==================
+
+    /**
+     * 执行返回 Long 类型的 Lua 原子脚本（基于 StringRedisTemplate，确保 ARGV 为纯字符串）
+     */
+    public Long executeLua(DefaultRedisScript<Long> script, List<String> keys, String... args) {
+        return stringRedisTemplate.execute(script, keys, (Object[]) args);
+    }
+
+    /**
+     * 尝试获取轻量级 Redis 分布式锁（原子 SET key token NX EX ttlSeconds）
+     *
+     * @param lockKey    锁的 Redis Key
+     * @param token      持有者唯一标识（建议使用 UUID，用于解锁时校验归属）
+     * @param ttlSeconds 锁自动过期时间（秒），防止持有者宕机引发死锁
+     * @return true 表示加锁成功，false 表示锁已被其他节点占用
+     */
+    public boolean tryLock(String lockKey, String token, long ttlSeconds) {
+        Boolean acquired = stringRedisTemplate.opsForValue()
+                .setIfAbsent(lockKey, token, ttlSeconds, TimeUnit.SECONDS);
+        return Boolean.TRUE.equals(acquired);
+    }
+
+    /**
+     * 原子释放分布式锁（仅当锁的值与当前 token 一致时才删除，防误删其他节点的锁）
+     *
+     * @param lockKey 锁的 Redis Key
+     * @param token   加锁时生成的唯一标识
+     * @return true 表示成功释放锁，false 表示锁已过期或已归属其他节点
+     */
+    public boolean unlock(String lockKey, String token) {
+        Long result = executeLua(UNLOCK_SCRIPT, Collections.singletonList(lockKey), token);
+        return result != null && result == 1L;
     }
 
     // ================== 🗄️ 4. Hash (哈希表) 复杂结构/用户缓存块 ==================

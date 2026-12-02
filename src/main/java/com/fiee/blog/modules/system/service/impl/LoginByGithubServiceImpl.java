@@ -14,10 +14,15 @@ import com.fiee.blog.modules.system.service.RoleService;
 import com.fiee.blog.modules.system.service.UserRoleService;
 import com.fiee.blog.modules.system.service.UserService;
 import com.fiee.blog.utils.IpUtils;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.*;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -25,13 +30,17 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
+@Slf4j
 @Service
 public class LoginByGithubServiceImpl {
-    @Autowired
-    private RoleService roleService;
+
+    private final RoleService roleService;
     private final UserService userService;
     private final UserRoleService userRoleService;
+    private final RestTemplate restTemplate;
+    private final ObjectMapper objectMapper;
 
     @Value("${oauth.github.client-id}")
     private String clientId;
@@ -39,16 +48,25 @@ public class LoginByGithubServiceImpl {
     @Value("${oauth.github.client-secret}")
     private String clientSecret;
 
-    private final RestTemplate restTemplate = new RestTemplate();
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
-    public LoginByGithubServiceImpl(UserService userService, UserRoleService userRoleService) {
+    public LoginByGithubServiceImpl(RoleService roleService,
+                                    UserService userService,
+                                    UserRoleService userRoleService,
+                                    RestTemplate restTemplate,
+                                    ObjectMapper objectMapper) {
+        this.roleService = roleService;
         this.userService = userService;
         this.userRoleService = userRoleService;
+        this.restTemplate = restTemplate;
+        this.objectMapper = objectMapper;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public RespLoginVO githubLogin(Map<String, String> param) {
-        String code = param.get("code");
+        String code = param != null ? param.get("code") : null;
+        if (code == null || code.isBlank()) {
+            throw new BusinessException(400, "GitHub 授权码(code)不能为空");
+        }
+
         try {
             // A. 用 code 换取 GitHub 的 access_token
             String tokenUrl = "https://github.com/login/oauth/access_token";
@@ -61,74 +79,88 @@ public class LoginByGithubServiceImpl {
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("Accept", "application/json");
 
-            ResponseEntity<String> response = restTemplate.postForEntity(tokenUrl, new HttpEntity<>(tokenParams, headers), String.class);
+            ResponseEntity<String> response = restTemplate.postForEntity(
+                    tokenUrl, new HttpEntity<>(tokenParams, headers), String.class);
             JsonNode tokenJson = objectMapper.readTree(response.getBody());
-            String accessToken = tokenJson.get("access_token").asText();
+            JsonNode accessTokenNode = tokenJson.get("access_token");
+            if (accessTokenNode == null || accessTokenNode.asText().isBlank()) {
+                log.warn("GitHub OAuth 换取 token 失败，响应内容: {}", response.getBody());
+                throw new BusinessException(401, "GitHub 授权已失效或无效，请重新登录");
+            }
+            String accessToken = accessTokenNode.asText();
 
             // B. 用 access_token 换取用户开放资源
             String userUrl = "https://api.github.com/user";
             HttpHeaders userHeaders = new HttpHeaders();
             userHeaders.setBearerAuth(accessToken);
 
-            ResponseEntity<String> userResponse = restTemplate.exchange(userUrl, HttpMethod.GET, new HttpEntity<>(userHeaders), String.class);
+            ResponseEntity<String> userResponse = restTemplate.exchange(
+                    userUrl, HttpMethod.GET, new HttpEntity<>(userHeaders), String.class);
             JsonNode userJson = objectMapper.readTree(userResponse.getBody());
+            JsonNode idNode = userJson.get("id");
+            if (idNode == null || idNode.asText().isBlank()) {
+                throw new BusinessException(401, "获取 GitHub 用户信息失败");
+            }
 
-            String githubId = userJson.get("id").asText();
-            String nickname = userJson.get("login").asText();
-            String avatarUrl = userJson.get("avatar_url").asText();
+            String githubId = idNode.asText();
+            String nickname = userJson.path("login").asText("github_" + githubId);
+            String avatarUrl = userJson.path("avatar_url").asText("");
 
-            LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
-            wrapper.eq(User::getUsername,githubId);
-            User one = userService.getOne(wrapper);
-            if (one==null) {
-                //新建用户
-                User user = new User();
+            String clientIp = resolveClientIp();
+
+            // C. 查询或自动注册本地账号（事务保障用户与默认角色原子写入）
+            User user = userService.getOne(new LambdaQueryWrapper<User>().eq(User::getUsername, githubId));
+            if (user == null) {
+                user = new User();
                 user.setUsername(githubId);
                 user.setNickname(nickname);
                 user.setAvatar(avatarUrl);
                 user.setLoginType(3);
-                user.setPassword(BCrypt.hashpw("123456", BCrypt.gensalt()));
-                //从当前线程上下文中获取全局 Request 对象
-                ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-                //更新时间和登录ip
-                if (attributes == null) {
-                    user.setLoginIp("127.0.0.1");
-                }else {
-                    user.setLoginIp(IpUtils.getIpAddress(attributes.getRequest()));
-                }
+                user.setStatus(1);
+                // 使用高熵随机串做 BCrypt 哈希，彻底杜绝第三方账号被弱密码 "123456" 碰撞接管
+                String unguessablePwd = UUID.randomUUID().toString() + UUID.randomUUID();
+                user.setPassword(BCrypt.hashpw(unguessablePwd, BCrypt.gensalt()));
+                user.setLoginIp(clientIp);
+                user.setLastLoginTime(LocalDateTime.now());
                 userService.save(user);
-                //给新建用户分配角色
-                // 获取user角色id
+
+                // 为新用户分配默认普通用户角色
                 Role role = roleService.getOne(new LambdaQueryWrapper<Role>().eq(Role::getRoleCode, "user"));
-                UserRole  userRole = new UserRole();
-                userRole.setUserId(user.getId());
-                userRole.setRoleId(role.getId());
-                userRoleService.save(userRole);
-                StpUtil.login(user.getId());
-            }
-            if (one != null) {
-                if (one.getStatus() == 0) {
-                    throw new BusinessException(403,"该账号已被禁用，请联系管理员");
+                if (role != null) {
+                    UserRole userRole = new UserRole();
+                    userRole.setUserId(user.getId());
+                    userRole.setRoleId(role.getId());
+                    userRoleService.save(userRole);
                 }
-                StpUtil.login(one.getId());
-                //从当前线程上下文中获取全局 Request 对象
-                ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-                //更新时间和登录ip
-                if (attributes == null) {
-                    one.setLoginIp("127.0.0.1");
-                }else {
-                    one.setLoginIp(IpUtils.getIpAddress(attributes.getRequest()));
+            } else {
+                if (user.getStatus() != null && user.getStatus() == 0) {
+                    throw new BusinessException(403, "该账号已被禁用，请联系管理员");
                 }
-                one.setLastLoginTime(LocalDateTime.now());
-                userService.updateById(one);
+                user.setLoginIp(clientIp);
+                user.setLastLoginTime(LocalDateTime.now());
+                userService.updateById(user);
             }
 
-            // D. 组装结果返还 Nuxt 前端[cite: 1, 2]
-            RespLoginVO vo = new RespLoginVO(StpUtil.getTokenValue(),githubId,nickname,avatarUrl,one.getEmail()!=null?one.getEmail():"",one.getPhone()!=null?one.getPhone():"");
-            return vo;
+            // D. 执行 Sa-Token 登录并组装返回体（使用同一 user 变量，避免首次登录 NPE）
+            StpUtil.login(user.getId());
+            return new RespLoginVO(
+                    StpUtil.getTokenValue(),
+                    user.getUsername(),
+                    user.getNickname(),
+                    user.getAvatar(),
+                    user.getEmail() != null ? user.getEmail() : "",
+                    user.getPhone() != null ? user.getPhone() : ""
+            );
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
-            return null;
+            log.error("❌ GitHub 第三方登录异常", e);
+            throw new BusinessException(500, "GitHub 登录失败，请稍后重试");
         }
     }
 
+    private String resolveClientIp() {
+        ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        return attributes == null ? "127.0.0.1" : IpUtils.getIpAddress(attributes.getRequest());
+    }
 }

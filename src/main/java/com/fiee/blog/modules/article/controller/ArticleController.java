@@ -55,8 +55,8 @@ public class ArticleController {
     @Operation(summary = "根据ID获取文章详细属性及正文相对路径", description = "反显文章模型并打包拉取关联标签")
     @GetMapping("/detail/{id}")
     public Result<ArticleDetailVO> getArticleDetail(@PathVariable("id") Long id) {
-        // 🎯 核心：返回 ArticleDetailVO 对象，内含 tags 标签名集合，前端无缝接收反显
-        return Result.success(articleService.getArticleDetail(id));
+        // 后台编辑回显：允许读取草稿，且不增加文章阅读量
+        return Result.success(articleService.getArticleDetail(id, false, false));
     }
     /**
      * 🎯 新增：删除文章物理接口

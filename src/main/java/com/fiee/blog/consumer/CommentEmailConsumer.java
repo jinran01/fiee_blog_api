@@ -1,9 +1,9 @@
 package com.fiee.blog.consumer;
 
 import com.fiee.blog.config.RabbitMqConfig;
-
 import com.fiee.blog.modules.article.model.dto.CommentEmailMsgDTO;
 import jakarta.mail.internet.MimeMessage;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.RabbitHandler;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,6 +14,10 @@ import org.springframework.stereotype.Component;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
+/**
+ * 评论/回复邮件通知异步消费者
+ */
+@Slf4j
 @Component
 @RabbitListener(queues = RabbitMqConfig.COMMENT_MAIL_QUEUE)
 public class CommentEmailConsumer {
@@ -22,23 +26,30 @@ public class CommentEmailConsumer {
     private JavaMailSender mailSender;
 
     @Autowired
-    private TemplateEngine templateEngine; // Thymeleaf 模板引擎组件
+    private TemplateEngine templateEngine;
 
     @Value("${spring.mail.username}")
     private String fromEmail;
 
     @RabbitHandler
     public void processCommentEmail(CommentEmailMsgDTO message) {
+        if (message == null || message.getToEmail() == null || message.getToEmail().isBlank()) {
+            log.warn("⚠️ [评论邮件消费者] 收到空消息或缺少收件人邮箱，直接丢弃");
+            return;
+        }
+        if (mailSender == null) {
+            log.error("🚨 [评论邮件消费者] JavaMailSender 未配置，无法发送评论通知邮件");
+            throw new IllegalStateException("JavaMailSender 未初始化");
+        }
+
         try {
-            // 1. 创建用于发送 HTML 的 MimeMessage
             MimeMessage mimeMessage = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
 
-            helper.setFrom(fromEmail,"Fiee's Blog");
+            helper.setFrom(fromEmail, "Fiee's Blog");
             helper.setTo(message.getToEmail());
             helper.setSubject(message.getSubject());
 
-            // 2. 将 DTO 的数据填充进 Thymeleaf 的 Context 上下文中
             Context context = new Context();
             context.setVariable("title", message.getTitle());
             context.setVariable("greeting", message.getGreeting());
@@ -49,18 +60,13 @@ public class CommentEmailConsumer {
             context.setVariable("activeContent", message.getActiveContent());
             context.setVariable("articleUrl", message.getArticleUrl());
 
-            // 3. 渲染指定的 comment_notice.html 模板文件
             String htmlContent = templateEngine.process("comment_notice", context);
-
-            // 4. 将渲染后的 HTML 字符串装填进邮件并发送
-            helper.setText(htmlContent, true); // 第二个参数 true 代表发送的是 HTML 格式邮件
-            
+            helper.setText(htmlContent, true);
             mailSender.send(mimeMessage);
-
         } catch (Exception e) {
-            System.err.println("❌ 评论邮件 HTML 模板渲染或发送失败：" + e.getMessage());
-            // 抛出异常触发 MQ 重试机制
-            throw new RuntimeException(e);
+            // 抛出异常触发 MQ 重试，重试耗尽后自动进入死信队列 blog.dlq.queue
+            log.error("❌ [评论邮件消费者] 邮件渲染或发送失败，将触发 MQ 重试，目标邮箱: {}", message.getToEmail(), e);
+            throw new RuntimeException("评论通知邮件发送失败: " + message.getToEmail(), e);
         }
     }
 }

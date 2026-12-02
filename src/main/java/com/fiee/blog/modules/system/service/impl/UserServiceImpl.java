@@ -72,6 +72,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     private RabbitTemplate rabbitTemplate;
     @Autowired
     private Validator validator;
+    @Autowired
+    private RbacAuthCacheService rbacAuthCacheService;
 
     private static final String CODE_PREFIX = "USER_BIND:CODE:";
     @Override
@@ -382,6 +384,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
                     userRoleService.save(userRole);
                 }
             }
+            // 3. 角色变更后失效该用户的角色缓存
+            rbacAuthCacheService.evictUserRolesCache(user.getId());
         }
     }
 
@@ -410,6 +414,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         );
         // 2. 最终移除用户本身
         this.removeById(id);
+        // 3. 清理该用户的角色缓存
+        rbacAuthCacheService.evictUserRolesCache(id);
     }
 
     /**

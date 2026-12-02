@@ -13,10 +13,12 @@ import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 
-
+/**
+ * Elasticsearch 文章搜索索引异步同步消费者
+ */
 @Slf4j
 @Component
-@RabbitListener(queues = RabbitMqConfig.ARTICLE_SEARCH_QUEUE,concurrency = "1")
+@RabbitListener(queues = RabbitMqConfig.ARTICLE_SEARCH_QUEUE, concurrency = "1")
 public class ElasticSearchConsumer {
 
     @Autowired
@@ -27,24 +29,23 @@ public class ElasticSearchConsumer {
 
     @RabbitHandler
     public void receiveMessage(ArticleSyncSearchDTO msg) {
-        // 1. 🛡️ 严格健壮性检查：防御性编程，防止脏消息拖垮队列
+        // 1. 不可重试的脏数据防御：字段缺失直接丢弃并告警，避免无意义重试污染死信队列
         if (msg == null || msg.getId() == null || msg.getOssPath() == null) {
-            log.error("⚠️ [ES同步消费者] 拒绝执行：收到了一条空消息或关键字段(id/ossPath)缺失的脏数据！");
+            log.error("⚠️ [ES同步消费者] 拒绝执行：收到空消息或关键字段(id/ossPath)缺失的脏数据！");
             return;
         }
 
-
         try {
-            // 2. 🌐 联网异步读取 OSS/七牛云 上的 Markdown 源文件
-            String rawMarkdown = new String(ossStorageService.downloadTextFile(msg.getOssPath()),StandardCharsets.UTF_8);
-            // 3. 🧹 核心：数据清洗与组装
+            // 2. 联网异步读取 OSS/七牛云 上的 Markdown 源文件
+            String rawMarkdown = new String(ossStorageService.downloadTextFile(msg.getOssPath()), StandardCharsets.UTF_8);
+            // 3. 数据清洗与组装
             ArticleDocument doc = buildCleanedDocument(msg, rawMarkdown);
-            // 4. 💾 使用标准的明文 HTTP 通道直接保存/覆盖到 ES
+            // 4. 保存/覆盖到 ES
             elasticsearchOperations.save(doc);
-
         } catch (Exception e) {
-            // 🛡️ 捕获所有异常，打印清晰日志，防止未捕获异常导致 MQ 死循环无限重试
-            log.error("❌ [ES同步消费者] 处理文章异步同步时发生严重崩溃，目标文章ID: " + msg.getId(), e);
+            // 抛出异常交由 Spring AMQP 退避重试（3次），若全部失败则自动路由至死信队列 blog.dlq.queue
+            log.error("❌ [ES同步消费者] 同步文章索引失败，将触发 MQ 重试，文章ID: {}", msg.getId(), e);
+            throw new RuntimeException("ES文章索引同步失败, articleId=" + msg.getId(), e);
         }
     }
 
@@ -64,13 +65,12 @@ public class ElasticSearchConsumer {
             return doc;
         }
 
-        // 🎯 Markdown 语法深度深度清洗
-        // 如果把 `![](xxx.png)` 这种标签直接塞进 ES，用户搜“png”或“图片”时会搜出这篇博客，这不符合搜索体验
+        // Markdown 语法清洗，避免图片/链接语法干扰全文检索体验
         String pureText = rawMarkdown
                 .replaceAll("!\\[.*?\\]\\(.*?\\)", " ")      // 剔除 Markdown 图片标签 ![]()
                 .replaceAll("\\[.*?\\]\\(.*?\\)", " ")       // 剔除 Markdown 超链接标签 []()
-                .replaceAll("[#*`\\->\\[\\]()\\n\\r]", " ") // 剔除标题符#、粗体*、代码块`、列表-、换行符等
-                .replaceAll("\\s+", " ")                     // 将连环空格合并为一个空格
+                .replaceAll("[#*`\\->\\[\\]()\\n\\r]", " ")  // 剔除标题符#、粗体*、代码块`、列表-、换行符等
+                .replaceAll("\\s+", " ")                     // 将连续空白合并为一个空格
                 .trim();
 
         doc.setContent(pureText);

@@ -25,6 +25,11 @@ public class Permission implements Serializable {
     private Long id;
 
     private Long parentId;
+
+    /**
+     * 节点类型 (0-模块分组/目录, 1-真实API路径)
+     */
+    private Integer type;
     /**
      * 权限名称(如: 发布文章, 删除文章)
      */

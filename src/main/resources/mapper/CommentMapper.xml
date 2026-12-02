@@ -21,4 +21,14 @@
         id,article_id,user_id,username,avatar,content,
         parent_id,reply_user_id,reply_username,create_time
     </sql>
+    <select id="countApprovedRepliesByParentIds" resultType="java.util.Map">
+        SELECT parent_id AS parentId, COUNT(1) AS replyCount
+        FROM tb_comment
+        WHERE status = 1
+          AND parent_id IN
+        <foreach collection="parentIds" item="pid" open="(" separator="," close=")">
+            #{pid}
+        </foreach>
+        GROUP BY parent_id
+    </select>
 </mapper>

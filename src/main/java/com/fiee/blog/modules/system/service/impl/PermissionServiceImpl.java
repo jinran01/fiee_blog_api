@@ -32,6 +32,8 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
         implements PermissionService {
     @Autowired
     private RedisUtils redisUtils;
+    @Autowired
+    private RbacAuthCacheService rbacAuthCacheService;
 
     /**
      * 获取全量嵌套过滤后的权限树
@@ -119,13 +121,20 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
             permission.setUri(permission.getUri().trim());
         }
 
+        // 默认节点类型兼容：未显式传入 type 时，顶级节点默认 0(目录)，子节点默认 1(真实API)
+        if (permission.getType() == null) {
+            boolean isRoot = permission.getParentId() == null || permission.getParentId() == 0L;
+            permission.setType(isRoot ? 0 : 1);
+        }
+
         if (permission.getId() == null) {
             permission.setCreateTime(LocalDateTime.now());
         }
         permission.setUpdateTime(LocalDateTime.now());
-        //更新缓存
-        redisUtils.delete(ALL_PERMISSION);
         this.saveOrUpdate(permission);
+        // 先写库，再删缓存，避免并发读回填脏数据
+        redisUtils.delete(ALL_PERMISSION);
+        rbacAuthCacheService.evictApiRoleRulesCache();
     }
 
     /**
@@ -141,10 +150,11 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
 
         // 递归深度清理其下的所有子项
         deleteChildrenRecursively(id);
-        //更新缓存
-        redisUtils.delete(ALL_PERMISSION);
         // 删除自身
         this.removeById(id);
+        // 先写库，再删缓存
+        redisUtils.delete(ALL_PERMISSION);
+        rbacAuthCacheService.evictApiRoleRulesCache();
     }
 
     // ================== 辅助递归算法 ==================
