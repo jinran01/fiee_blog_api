@@ -27,7 +27,9 @@ import com.fiee.blog.modules.system.service.UserRoleService;
 import com.fiee.blog.modules.system.service.UserService;
 import com.fiee.blog.utils.IpUtils;
 import com.fiee.blog.utils.RedisUtils;
+import com.fiee.blog.utils.TransactionAfterCommitUtils;
 import jakarta.validation.Validator;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +42,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -55,6 +58,7 @@ import static com.fiee.blog.config.RabbitMqConfig.MAIL_EXCHANGE;
 * @description 针对表【tb_user(系统用户表)】的数据库操作Service实现
 * @createDate 2026-06-13 18:19:00
 */
+@Slf4j
 @Service
 public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     implements UserService {
@@ -195,11 +199,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             throw new BusinessException(400,"重置密码失败：账号信息无效或已被锁定");
         }
 
-        // 2. 🛡️ 安全验证阻断：防止他人强行重置超级管理员 admin 密码，只能由其本人在“个人中心”自主修改
-        if ("admin".equals(user.getUsername())) {
+        // 2. 🛡️ 安全验证阻断：防止他人强行重置超级管理员密码，只能由其本人在“个人中心”自主修改
+        if (isSuperAdmin(user.getId())) {
             Long currentUserId = StpUtil.getLoginIdAsLong();
             if (!user.getId().equals(currentUserId)) {
-                throw new BusinessException(403,"安全限制：禁止由他人强制重置内置超级管理员(admin)的密码！");
+                throw new BusinessException(403, "安全限制：禁止由他人强制重置超级管理员的密码！");
             }
         }
 
@@ -209,12 +213,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         user.setUpdateTime(LocalDateTime.now());
         this.updateById(user);
 
-        // 4. 🎯 安全闭环：利用 Sa-Token 全设备强制下线踢人，使用户当前的登录 Token 立刻失效，确保账户安全
-        try {
-            StpUtil.logout(user.getId());
-        } catch (Exception e) {
-            // 静默容错：如果用户当前处于离线状态，无任何影响
-        }
+        // 4. 🎯 安全闭环：事务提交后利用 Sa-Token 全设备强制下线踢人，使用户当前的登录 Token 立刻失效
+        forceLogoutAfterCommit(user.getId());
     }
     @Override
     public IPage<UserVO> getUserPage(UserQueryParam queryParam) {
@@ -360,13 +360,21 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             if (oldUser == null) {
                 throw new BusinessException(400,"保存失败：目标用户无效或者已被锁定");
             }
-            if (userDTO.getPassword() != null && !userDTO.getPassword().trim().isEmpty()) {
+            boolean passwordChanged = userDTO.getPassword() != null && !userDTO.getPassword().trim().isEmpty();
+            if (passwordChanged) {
+                if (isSuperAdmin(oldUser.getId()) && !oldUser.getId().equals(StpUtil.getLoginIdAsLong())) {
+                    throw new BusinessException(403, "安全限制：禁止由他人修改超级管理员的密码！");
+                }
                 user.setPassword(BCrypt.hashpw(userDTO.getPassword().trim(), BCrypt.gensalt()));
             } else {
                 user.setPassword(oldUser.getPassword()); // 沿用历史加密套件，不重新置空
             }
             user.setUpdateTime(LocalDateTime.now());
             this.updateById(user);
+
+            if (passwordChanged) {
+                forceLogoutAfterCommit(user.getId());
+            }
         }
 
         // 2. 强一致性绑定多对多用户角色
@@ -384,8 +392,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
                     userRoleService.save(userRole);
                 }
             }
-            // 3. 角色变更后失效该用户的角色缓存
-            rbacAuthCacheService.evictUserRolesCache(user.getId());
+            // 3. 事务提交后失效该用户的角色缓存，避免并发读回填旧数据
+            Long targetUserId = user.getId();
+            TransactionAfterCommitUtils.runAfterCommit(() -> rbacAuthCacheService.evictUserRolesCache(targetUserId));
         }
     }
 
@@ -400,22 +409,26 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             throw new BusinessException(400,"注销失败：目标用户无效或已被锁定");
         }
 
-        // 🎯 核心点：内置系统管理员硬编码阻断物理注销，捍卫系统鲁棒性底线
-        if (Objects.equals(user.getUsername(), "admin")) {
-            throw new BusinessException(403,"安全限制：内置系统超级管理员账户(admin)禁止被注销或物理清除！");
+        // 🎯 核心点：基于角色实时校验阻断超级管理员物理注销，并禁止删除当前登录账号自身
+        if (isSuperAdmin(id)) {
+            throw new BusinessException(403, "安全限制：超级管理员账户禁止被注销或物理清除！");
+        }
+        if (Objects.equals(id, StpUtil.getLoginIdAsLong())) {
+            throw new BusinessException(403, "安全限制：不能删除当前正在登录的账号！");
         }
 
         // 1. 清理 tb_user_role 用户-角色关系
         userRoleService.remove(new LambdaQueryWrapper<UserRole>().eq(UserRole::getUserId, id));
-        // 1. 先把该用户的所有文章所有权，转移给系统管理员（假设管理员 ID 为 1）
+        // 2. 先把该用户的所有文章所有权，转移给系统管理员（假设管理员 ID 为 1）
         articleMapper.update(new LambdaUpdateWrapper<Article>()
                 .eq(Article::getCreator, id)
                 .set(Article::getCreator, 1L) // 🎯 转移给管理员
         );
-        // 2. 最终移除用户本身
+        // 3. 最终移除用户本身
         this.removeById(id);
-        // 3. 清理该用户的角色缓存
-        rbacAuthCacheService.evictUserRolesCache(id);
+        // 4. 事务提交后清理角色缓存并强制全端踢下线
+        TransactionAfterCommitUtils.runAfterCommit(() -> rbacAuthCacheService.evictUserRolesCache(id));
+        forceLogoutAfterCommit(id);
     }
 
     /**
@@ -424,19 +437,34 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void changeUserStatus(Long id, Integer status) {
+        if (!Objects.equals(status, 0) && !Objects.equals(status, 1)) {
+            throw new BusinessException(400, "非法状态值：仅支持 0(禁用) 或 1(启用)");
+        }
+
         User user = this.getById(id);
         if (user == null) {
             throw new BusinessException(400,"更新失败：目标用户无效或已被锁定");
         }
 
-        // 🎯 核心点：禁止封禁或禁用超级管理员系统默认神置角色
-        if (Objects.equals(user.getUsername(), "admin") && status == 0) {
-            throw new BusinessException(403,"安全限制：内置系统超级管理员账户(admin)处于最高授权底线，禁止被禁用！");
+        // 🎯 核心点：禁止禁用超级管理员或当前登录账号自身
+        if (Objects.equals(status, 0)) {
+            if (isSuperAdmin(id)) {
+                throw new BusinessException(403, "安全限制：超级管理员账户处于最高授权底线，禁止被禁用！");
+            }
+            if (Objects.equals(id, StpUtil.getLoginIdAsLong())) {
+                throw new BusinessException(403, "安全限制：不能禁用当前正在登录的账号！");
+            }
         }
 
         user.setStatus(status);
         user.setUpdateTime(LocalDateTime.now());
         this.updateById(user);
+
+        // 禁用账号后，事务提交即刻清理角色缓存并全端踢下线，旧 Token 立即失效
+        if (Objects.equals(status, 0)) {
+            TransactionAfterCommitUtils.runAfterCommit(() -> rbacAuthCacheService.evictUserRolesCache(id));
+            forceLogoutAfterCommit(id);
+        }
     }
 
     @Override
@@ -514,6 +542,32 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         }
 
         return true;
+    }
+
+    /**
+     * 实时查库校验目标用户是否为超级管理员（持有启用的 admin 角色）
+     */
+    private boolean isSuperAdmin(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        List<String> roleCodes = baseMapper.selectRoleCodesByUserId(userId);
+        return roleCodes != null && roleCodes.stream()
+                .filter(Objects::nonNull)
+                .anyMatch("admin"::equalsIgnoreCase);
+    }
+
+    /**
+     * 事务提交后强制全端踢下线（容错不抛异常）
+     */
+    private void forceLogoutAfterCommit(Long userId) {
+        TransactionAfterCommitUtils.runAfterCommit(() -> {
+            try {
+                StpUtil.logout(userId);
+            } catch (Exception e) {
+                log.warn("强制注销用户会话失败，userId={}", userId, e);
+            }
+        });
     }
 }
 

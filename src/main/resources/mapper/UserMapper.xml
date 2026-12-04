@@ -21,8 +21,9 @@
     <select id="selectRoleCodesByUserId" resultType="java.lang.String">
         SELECT r.role_code
         FROM tb_role r
-                 LEFT JOIN tb_user_role ur ON r.id = ur.role_id
+                 INNER JOIN tb_user_role ur ON r.id = ur.role_id
         WHERE ur.user_id = #{userId}
+          AND r.status = 1
     </select>
     <!-- 方案二：通过 LEFT JOIN 直接查询出角色名称 -->
     <select id="selectUserPage" resultMap="UserVOResultMap">
