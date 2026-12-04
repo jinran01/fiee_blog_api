@@ -3,6 +3,7 @@ package com.fiee.blog.modules.article.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.fiee.blog.modules.article.entity.Message;
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.fiee.blog.modules.article.model.dto.MessageAuditDTO;
 import com.fiee.blog.modules.article.model.dto.MessageDTO;
 import com.fiee.blog.modules.article.param.MessageQueryParams;
 
@@ -20,6 +21,6 @@ public interface MessageService extends IService<Message> {
     //后台
     IPage<Message> getMessagePage(MessageQueryParams queryParams);
     boolean removeMessagesBatch(List<Long> ids);
-    void updateStatus(Message message);
+    void updateStatus(MessageAuditDTO auditDTO);
 
 }

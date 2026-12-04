@@ -443,6 +443,155 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
     }
 
     /**
+     * 批量物理删除文章及关联关系（校验权限，事务提交后同步清理 ES 索引与 Redis 缓存）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteArticlesBatch(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw new BusinessException(400, "请选择要删除的文章");
+        }
+        List<Long> distinctIds = ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (distinctIds.isEmpty()) {
+            throw new BusinessException(400, "请选择要删除的文章");
+        }
+
+        List<Article> articles = this.listByIds(distinctIds);
+        if (articles == null || articles.isEmpty()) {
+            throw new BusinessException(404, "目标文章不存在或已被删除");
+        }
+
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+        boolean isAdmin = StpUtil.hasRole("admin");
+        if (!isAdmin) {
+            for (Article article : articles) {
+                if (!Objects.equals(article.getCreator(), currentUserId)) {
+                    throw new BusinessException(403, "安全验证未通过：您无权删除他人的作品");
+                }
+            }
+        }
+
+        List<Long> existIds = articles.stream().map(Article::getId).collect(Collectors.toList());
+
+        // 1. 批量清理关联表（标签、点赞、收藏）
+        articleTagService.remove(new LambdaQueryWrapper<ArticleTag>().in(ArticleTag::getArticleId, existIds));
+        articleLikeMapper.delete(new LambdaQueryWrapper<ArticleLike>().in(ArticleLike::getArticleId, existIds));
+        articleStarMapper.delete(new LambdaQueryWrapper<ArticleStar>().in(ArticleStar::getArticleId, existIds));
+
+        // 2. 批量删除文章本体
+        this.removeByIds(existIds);
+
+        // 3. 事务提交后同步清理 ES 文档与 Redis 缓存
+        TransactionAfterCommitUtils.runAfterCommit(() -> {
+            List<String> keysToDelete = new ArrayList<>();
+            keysToDelete.add(TAG_LIST_KEY);
+            keysToDelete.add(CATEGORY_LIST_KEY);
+            List<String> dirtyMembers = new ArrayList<>();
+
+            for (Long articleId : existIds) {
+                deleteEsDocumentSafely(articleId);
+                keysToDelete.add(KEY_VIEWS + articleId);
+                keysToDelete.add(KEY_USER_LIKE + articleId);
+                keysToDelete.add(KEY_USER_STAR + articleId);
+                dirtyMembers.add(String.valueOf(articleId));
+            }
+            redisUtils.delete(keysToDelete);
+            if (!dirtyMembers.isEmpty()) {
+                redisUtils.sRemove(ARTICLE_METRICS_DIRTY_KEY, dirtyMembers.toArray());
+            }
+        });
+    }
+
+    /**
+     * 快捷发布 / 转为草稿（0-草稿, 1-已发布），事务提交后同步 ES 索引与分类/标签缓存
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateArticleStatus(Long id, Integer status) {
+        if (!Objects.equals(status, 0) && !Objects.equals(status, CommonConstants.Status.ARTICLE_PUBLISHED)) {
+            throw new BusinessException(400, "非法文章状态：仅支持 0(草稿) 或 1(已发布)");
+        }
+        Article article = this.getById(id);
+        if (article == null) {
+            throw new BusinessException(404, "目标文章不存在或已被移除");
+        }
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+        if (!Objects.equals(article.getCreator(), currentUserId) && !StpUtil.hasRole("admin")) {
+            throw new BusinessException(403, "安全验证未通过：您无权修改他人的作品");
+        }
+
+        if (Objects.equals(article.getStatus(), status)) {
+            return;
+        }
+
+        this.update()
+                .set("status", status)
+                .set("update_time", LocalDateTime.now())
+                .eq("id", id)
+                .update();
+
+        if (Objects.equals(status, CommonConstants.Status.ARTICLE_PUBLISHED)) {
+            String authorName = "匿名作者";
+            if (article.getCreator() != null) {
+                User user = userService.getById(article.getCreator());
+                if (user != null) {
+                    authorName = user.getUsername();
+                }
+            }
+            ArticleSyncSearchDTO syncMsg = new ArticleSyncSearchDTO();
+            syncMsg.setId(id);
+            syncMsg.setTitle(article.getTitle());
+            syncMsg.setSummary(article.getSummary());
+            syncMsg.setAuthorName(authorName);
+            syncMsg.setOssPath(article.getContent());
+
+            TransactionAfterCommitUtils.runAfterCommit(() -> {
+                redisUtils.delete(TAG_LIST_KEY);
+                redisUtils.delete(CATEGORY_LIST_KEY);
+                try {
+                    rabbitTemplate.convertAndSend(ARTICLE_SEARCH_EXCHANGE, ARTICLE_SEARCH_ROUTING_KEY, syncMsg);
+                } catch (Exception mqErr) {
+                    log.error("❌ [文章服务] 快捷发布后投递 ES 同步消息失败，文章ID: {}", id, mqErr);
+                }
+            });
+        } else {
+            TransactionAfterCommitUtils.runAfterCommit(() -> {
+                redisUtils.delete(TAG_LIST_KEY);
+                redisUtils.delete(CATEGORY_LIST_KEY);
+                deleteEsDocumentSafely(id);
+            });
+        }
+    }
+
+    /**
+     * 快捷切换文章置顶状态（0-取消置顶, 1-置顶）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateArticleTop(Long id, Integer isTop) {
+        if (!Objects.equals(isTop, 0) && !Objects.equals(isTop, 1)) {
+            throw new BusinessException(400, "非法置顶状态：仅支持 0(取消置顶) 或 1(置顶)");
+        }
+        Article article = this.getById(id);
+        if (article == null) {
+            throw new BusinessException(404, "目标文章不存在或已被移除");
+        }
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+        if (!Objects.equals(article.getCreator(), currentUserId) && !StpUtil.hasRole("admin")) {
+            throw new BusinessException(403, "安全验证未通过：您无权修改他人的作品");
+        }
+
+        this.update()
+                .set("is_top", isTop)
+                .set("update_time", LocalDateTime.now())
+                .eq("id", id)
+                .update();
+    }
+
+    /**
      * 动态解析并绑定标签（内置内存级去重校验，防大小写排序规则碰撞）
      */
     private void bindArticleTags(Long articleId, List<String> tagNames) {

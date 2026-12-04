@@ -51,6 +51,21 @@ public interface ArticleService extends IService<Article> {
     void deleteArticle(Long id);
 
     /**
+     * 批量物理删除文章及关联数据，事务提交后同步清理 ES 索引与 Redis 缓存
+     */
+    void deleteArticlesBatch(List<Long> ids);
+
+    /**
+     * 快捷切换文章发布状态（0-草稿, 1-已发布），事务提交后同步 ES 索引与前台缓存
+     */
+    void updateArticleStatus(Long id, Integer status);
+
+    /**
+     * 快捷切换文章置顶状态（0-取消置顶, 1-置顶）
+     */
+    void updateArticleTop(Long id, Integer isTop);
+
+    /**
      * 点赞/收藏
      * @param articleId
      * @return

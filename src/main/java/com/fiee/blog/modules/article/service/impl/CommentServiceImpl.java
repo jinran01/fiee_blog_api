@@ -2,6 +2,7 @@ package com.fiee.blog.modules.article.service.impl;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -321,22 +322,42 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean auditComment(CommentAuditDTO auditDTO) {
-        Comment existing = this.getById(auditDTO.getId());
-        if (existing == null) {
+        if (auditDTO == null || (!Objects.equals(auditDTO.getStatus(), 1) && !Objects.equals(auditDTO.getStatus(), 2))) {
+            throw new BusinessException(400, "非法审核状态：仅支持 1(通过) 或 2(拒绝)");
+        }
+
+        List<Long> targetIds = new ArrayList<>();
+        if (auditDTO.getId() != null) {
+            targetIds.add(auditDTO.getId());
+        }
+        if (auditDTO.getIds() != null && !auditDTO.getIds().isEmpty()) {
+            auditDTO.getIds().stream()
+                    .filter(Objects::nonNull)
+                    .forEach(targetIds::add);
+        }
+        targetIds = targetIds.stream().distinct().collect(Collectors.toList());
+        if (targetIds.isEmpty()) {
+            throw new BusinessException(400, "请选择要审核的评论");
+        }
+
+        List<Comment> existingList = this.listByIds(targetIds);
+        if (existingList == null || existingList.isEmpty()) {
             return false;
         }
-        Integer oldStatus = existing.getStatus();
 
-        // 更新审核状态
-        Comment comment = new Comment();
-        comment.setId(auditDTO.getId());
-        comment.setStatus(auditDTO.getStatus());
-        boolean updated = baseMapper.updateById(comment) > 0;
+        List<Long> existIds = existingList.stream().map(Comment::getId).collect(Collectors.toList());
+        boolean updated = this.update(new LambdaUpdateWrapper<Comment>()
+                .in(Comment::getId, existIds)
+                .set(Comment::getStatus, auditDTO.getStatus()));
 
-        // 仅当评论从非通过状态审核变更为“通过(1)”时，补发邮件提醒（事务提交后投递 MQ）
-        if (updated && !Objects.equals(oldStatus, 1) && Objects.equals(auditDTO.getStatus(), 1)) {
-            existing.setStatus(1);
-            triggerCommentEmailNotice(existing, null);
+        // 仅当评论从非通过状态变更为“通过(1)”时，补发邮件提醒（事务提交后投递 MQ）
+        if (updated && Objects.equals(auditDTO.getStatus(), 1)) {
+            for (Comment existing : existingList) {
+                if (!Objects.equals(existing.getStatus(), 1)) {
+                    existing.setStatus(1);
+                    triggerCommentEmailNotice(existing, null);
+                }
+            }
         }
         return updated;
     }

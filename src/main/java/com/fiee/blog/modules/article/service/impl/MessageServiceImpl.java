@@ -2,28 +2,36 @@ package com.fiee.blog.modules.article.service.impl;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.article.entity.Message;
 import com.fiee.blog.modules.article.entity.Tag;
 import com.fiee.blog.modules.article.mapper.MessageMapper;
+import com.fiee.blog.modules.article.model.dto.MessageAuditDTO;
 import com.fiee.blog.modules.article.model.dto.MessageDTO;
 import com.fiee.blog.modules.article.param.MessageQueryParams;
 import com.fiee.blog.modules.article.service.MessageService;
 import com.fiee.blog.modules.system.entity.Role;
 import com.fiee.blog.modules.system.entity.User;
 import com.fiee.blog.modules.system.service.UserService;
+import com.fiee.blog.utils.TransactionAfterCommitUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import com.fiee.blog.utils.RedisUtils;
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -130,15 +138,34 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
     }
 
     /**
-     * 审核留言
-     * @param message
+     * 审核留言（兼容单条 id 与批量 ids；0-显示/通过，1-隐藏/拒绝）
      */
     @Override
-    public void updateStatus(Message message) {
-        if (message.getStatus() == 1){
-            message.setStatus(0);
+    @Transactional(rollbackFor = Exception.class)
+    public void updateStatus(MessageAuditDTO auditDTO) {
+        if (auditDTO == null || (!Objects.equals(auditDTO.getStatus(), 0) && !Objects.equals(auditDTO.getStatus(), 1))) {
+            throw new BusinessException(400, "非法留言状态：仅支持 0(显示) 或 1(隐藏)");
         }
-        redisUtils.delete(CACHE_KEY);
-        this.updateById(message);
+
+        List<Long> targetIds = new ArrayList<>();
+        if (auditDTO.getId() != null) {
+            targetIds.add(auditDTO.getId());
+        }
+        if (auditDTO.getIds() != null && !auditDTO.getIds().isEmpty()) {
+            auditDTO.getIds().stream()
+                    .filter(Objects::nonNull)
+                    .forEach(targetIds::add);
+        }
+        targetIds = targetIds.stream().distinct().collect(Collectors.toList());
+        if (targetIds.isEmpty()) {
+            throw new BusinessException(400, "请选择要审核的留言");
+        }
+
+        this.update(new LambdaUpdateWrapper<Message>()
+                .in(Message::getId, targetIds)
+                .set(Message::getStatus, auditDTO.getStatus()));
+
+        // 事务提交后再刷新前台弹幕缓存，避免并发读回填旧数据
+        TransactionAfterCommitUtils.runAfterCommit(() -> redisUtils.delete(CACHE_KEY));
     }
 }

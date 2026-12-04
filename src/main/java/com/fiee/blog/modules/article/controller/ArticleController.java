@@ -18,6 +18,8 @@ import jakarta.annotation.Resource;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @Tag(name = "文章管理", description = "文章的发布、更新、草稿保存等服务")
 @RestController
 @RequestMapping("/api/v1/article")
@@ -69,6 +71,37 @@ public class ArticleController {
     public Result<Void> deleteArticle(
             @Parameter(description = "待删除文章的ID", required = true) @PathVariable("id") Long id) {
         articleService.deleteArticle(id);
+        return Result.success();
+    }
+
+    @AccessLimit(seconds = 60, maxCount = 10)
+    @Log("批量物理删除文章")
+    @Operation(summary = "批量物理删除文章", description = "根据ID集合批量删除文章，并同步清理关联关系、ES索引与Redis缓存")
+    @DeleteMapping("/delete/batch")
+    public Result<Void> deleteArticlesBatch(@RequestBody List<Long> ids) {
+        articleService.deleteArticlesBatch(ids);
+        return Result.success();
+    }
+
+    @AccessLimit(seconds = 60, maxCount = 20)
+    @Log("快捷切换文章发布状态")
+    @Operation(summary = "快捷发布或转为草稿", description = "直接切换文章状态(0-草稿, 1-已发布)，同步更新ES索引与前台缓存")
+    @PutMapping("/{id}/status/{status}")
+    public Result<Void> updateArticleStatus(
+            @Parameter(description = "文章ID", required = true) @PathVariable("id") Long id,
+            @Parameter(description = "目标状态: 0-草稿, 1-已发布", required = true) @PathVariable("status") Integer status) {
+        articleService.updateArticleStatus(id, status);
+        return Result.success();
+    }
+
+    @AccessLimit(seconds = 60, maxCount = 20)
+    @Log("快捷切换文章置顶状态")
+    @Operation(summary = "快捷切换文章置顶", description = "切换文章是否置顶(0-取消置顶, 1-置顶)")
+    @PutMapping("/{id}/top/{isTop}")
+    public Result<Void> updateArticleTop(
+            @Parameter(description = "文章ID", required = true) @PathVariable("id") Long id,
+            @Parameter(description = "是否置顶: 0-否, 1-是", required = true) @PathVariable("isTop") Integer isTop) {
+        articleService.updateArticleTop(id, isTop);
         return Result.success();
     }
 }

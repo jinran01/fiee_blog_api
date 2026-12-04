@@ -6,6 +6,7 @@ import com.fiee.blog.common.annotation.AccessLimit;
 import com.fiee.blog.common.annotation.Log;
 import com.fiee.blog.common.result.Result;
 import com.fiee.blog.modules.article.entity.Message;
+import com.fiee.blog.modules.article.model.dto.MessageAuditDTO;
 import com.fiee.blog.modules.article.model.dto.MessageDTO;
 import com.fiee.blog.modules.article.param.MessageQueryParams;
 import com.fiee.blog.modules.article.service.MessageService;
@@ -13,6 +14,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -52,16 +54,15 @@ public class MessageController {
         return success ? Result.success(true) : Result.fail("部分信号节点湮灭失败，持久层抛出异常");
     }
     /**
-     * 💥 3. 后台管理：审核留言
-     * 统一接收一个 ID 集合，实现单条与多选批量湮灭的逻辑闭环
+     * 💥 3. 后台管理：审核留言（兼容单条 id 与批量 ids）
      */
-    @AccessLimit(seconds = 60, maxCount = 3)
+    @AccessLimit(seconds = 60, maxCount = 20)
     @Log(value = "后台审核留言")
-    @Operation(summary = "后台审核留言")
+    @Operation(summary = "后台审核留言", description = "支持单条 id 或批量 ids 切换状态(0-显示/通过, 1-隐藏/拒绝)")
     @PostMapping("/message/status")
-    public Result<Boolean> changeMessagesStatus(@RequestBody Message message) {
-        messageService.updateStatus(message);
-        return Result.success();
+    public Result<Boolean> changeMessagesStatus(@Validated @RequestBody MessageAuditDTO auditDTO) {
+        messageService.updateStatus(auditDTO);
+        return Result.success(true);
     }
 
     /*************************************************前台*********************************************/
