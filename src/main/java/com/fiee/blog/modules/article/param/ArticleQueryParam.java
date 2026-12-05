@@ -26,4 +26,7 @@ public class ArticleQueryParam extends BasePageParam {
 
     @Schema(description = "Article tag name")
     private String tagName;
+
+    @Schema(description = "回收站筛选 (0-正常文章, 1-回收站文章，默认 0)")
+    private Integer isDeleted = 0;
 }

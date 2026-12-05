@@ -87,4 +87,14 @@ public interface UserService extends IService<User> {
 
     boolean updateUserProfile(UserUpdateDto userUpdateDto);
     boolean sendEmailCode(String email);
+
+    /**
+     * 个人中心换绑邮箱：发送 6 位数字验证码（校验格式、查重、60s 频率限制、5 分钟有效）
+     */
+    void sendProfileEmailCode(ProfileEmailCodeDTO dto);
+
+    /**
+     * 个人中心换绑邮箱：核对验证码并更新当前登录用户邮箱
+     */
+    void bindProfileEmail(ProfileEmailBindDTO dto);
 }

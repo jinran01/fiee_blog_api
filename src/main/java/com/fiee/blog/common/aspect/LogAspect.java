@@ -7,6 +7,7 @@ import com.fiee.blog.modules.system.entity.SysLog;
 import com.fiee.blog.modules.system.entity.User;
 import com.fiee.blog.modules.system.service.SysLogService;
 import com.fiee.blog.modules.system.service.UserService;
+import com.fiee.blog.utils.IpUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -23,22 +24,36 @@ import java.lang.reflect.Method;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * 系统统一日志切面
  * 拦截所有标注了 @Log 注解的方法，采集审计元数据，并异步落库。
- * 内置敏感信息自动脱敏脱密过滤机制。
+ * 内置敏感信息预编译正则脱敏与字段长度截断保护，防止大报文撑爆 tb_sys_log。
  */
 @Aspect
 @Component
 @Slf4j
 public class LogAspect {
 
+    /**
+     * 审计日志文本字段最大入库长度（字符数），超出自动截断防止 DB 膨胀或 Data too long 报错
+     */
+    private static final int MAX_LOG_TEXT_LENGTH = 2000;
+    private static final String TRUNCATED_SUFFIX = "...[truncated]";
+
+    /**
+     * 预编译敏感字段脱敏正则（不区分大小写）
+     * 匹配如: password, token, phone, mobile, secret, payKey, cardNo
+     */
+    private static final Pattern SENSITIVE_PATTERN = Pattern.compile(
+            "(?i)(\"(password|token|phone|mobile|secret|payKey|cardNo)\"\\s*:\\s*)(\"[^\"]*\"|[^,}\\]]+)"
+    );
+
     private final ObjectMapper objectMapper;
     private final SysLogService sysLogService;
     private final UserService userService;
 
-    // 注入依赖
     public LogAspect(ObjectMapper objectMapper, SysLogService sysLogService, UserService userService) {
         this.objectMapper = objectMapper;
         this.sysLogService = sysLogService;
@@ -62,30 +77,34 @@ public class LogAspect {
         String className = joinPoint.getTarget().getClass().getName();
         String methodName = method.getName();
 
-        // 3. 初始化并填充日志对象的基础信息
+        // 3. 初始化并填充日志对象的基础信息（统一复用 IpUtils）
         SysLog sysLog = new SysLog();
-        sysLog.setIp(request != null ? getIpAddr(request) : "未知IP");
+        sysLog.setIp(request != null ? IpUtils.getIpAddress(request) : "未知IP");
         sysLog.setUrl(request != null ? request.getRequestURI() : "未知URL");
         sysLog.setHttpMethod(request != null ? request.getMethod() : "未知Method");
         sysLog.setOperation(logAnnotation.value());
         sysLog.setMethod(className + "." + methodName + "()");
         sysLog.setCreateTime(LocalDateTime.now());
 
-        // 4. 获取当前 Sa-Token 登录的用户信息
+        // 4. 获取当前 Sa-Token 登录的用户信息（增加判空防 NPE）
         String operator = "未登录游客";
         try {
             if (StpUtil.isLogin()) {
                 String id = StpUtil.getLoginIdAsString();
                 User user = userService.getById(id);
-                operator =  user.getUsername();
+                if (user != null && user.getUsername() != null) {
+                    operator = user.getUsername();
+                } else {
+                    operator = "user#" + id;
+                }
             }
         } catch (Exception e) {
             log.warn("读取操作人信息失败: {}", e.getMessage());
         }
         sysLog.setOperator(operator);
 
-        // 5. 序列化请求参数并进行敏感信息脱敏
-        String params = "";
+        // 5. 序列化请求参数、敏感信息脱敏并做长度截断保护
+        String params;
         try {
             Object[] args = joinPoint.getArgs();
             List<Object> logArgs = new ArrayList<>();
@@ -95,17 +114,12 @@ public class LogAspect {
                 }
                 logArgs.add(arg);
             }
-            params = objectMapper.writeValueAsString(logArgs);
-            // 🎯 对请求参数进行敏感数据过滤
-            params = maskSensitiveData(params);
+            params = maskSensitiveData(objectMapper.writeValueAsString(logArgs));
+            params = truncate(params, MAX_LOG_TEXT_LENGTH);
         } catch (Exception e) {
             params = "[参数序列化失败]";
         }
         sysLog.setParams(params);
-
-        // 打印请求日志
-//        log.info("[API Request] 操作人: {} | 操作内容: {} | 请求IP: {} | 请求方式: {} | 请求路径: {} | 参数: {}",
-//                operator, sysLog.getOperation(), sysLog.getIp(), sysLog.getHttpMethod(), sysLog.getUrl(), params);
 
         Object result;
         try {
@@ -113,11 +127,10 @@ public class LogAspect {
             result = joinPoint.proceed();
             sysLog.setStatus(1); // 成功状态标记
         } catch (Throwable throwable) {
-            // 异常捕获落库
             long costTime = System.currentTimeMillis() - startTime;
             sysLog.setStatus(0); // 失败状态标记
             sysLog.setCostTime(costTime);
-            sysLog.setExceptionInfo(throwable.getMessage());
+            sysLog.setExceptionInfo(truncate(throwable.getMessage(), MAX_LOG_TEXT_LENGTH));
 
             // 异步保存错误日志
             sysLogService.saveLogAsync(sysLog);
@@ -127,16 +140,15 @@ public class LogAspect {
             throw throwable;
         }
 
-        // 6. 计算耗时并记录响应（同时对返回结果进行敏感信息脱敏）
+        // 6. 计算耗时并按注解配置决定是否落库响应体（默认不落库，落库时也强制脱敏 + 截断）
         long costTime = System.currentTimeMillis() - startTime;
         sysLog.setCostTime(costTime);
 
-        String responseStr = "";
+        String responseStr;
         if (logAnnotation.saveResponse()) {
             try {
-                responseStr = objectMapper.writeValueAsString(result);
-                // 🎯 对响应结果进行敏感数据过滤
-                responseStr = maskSensitiveData(responseStr);
+                responseStr = maskSensitiveData(objectMapper.writeValueAsString(result));
+                responseStr = truncate(responseStr, MAX_LOG_TEXT_LENGTH);
             } catch (Exception e) {
                 responseStr = "[返回值序列化失败]";
             }
@@ -148,48 +160,26 @@ public class LogAspect {
         // 异步保存正常执行日志
         sysLogService.saveLogAsync(sysLog);
 
-//        log.info("[API Response] 操作内容: {} | 请求路径: {} | 耗时: {}ms | 返回值: {}",
-//                sysLog.getOperation(), sysLog.getUrl(), costTime, responseStr);
-
         return result;
     }
 
     /**
-     * 对 JSON 字符串中的敏感数据进行脱敏替换（支持不区分大小写）
-     * 匹配字段如: password, token, phone, mobile, secret, payKey, cardNo
-     *
-     * @param json 原始 JSON 字符串
-     * @return 脱敏后的 JSON 字符串
+     * 对 JSON 字符串中的敏感数据进行脱敏替换（使用预编译正则）
      */
     private String maskSensitiveData(String json) {
         if (json == null || json.isEmpty()) {
             return json;
         }
-        // 正则表达式说明：
-        // 1. (?i) 表示不区分大小写
-        // 2. 第一组：获取键名（例如 "password": 或 "token" :）
-        // 3. 第二组：匹配紧随其后的属性值（支持带双引号的字符串或普通数字/布尔值，直到遇到逗号、右括号或右中括号为止）
-        String regex = "(?i)(\"(password|token|phone|mobile|secret|payKey|cardNo)\"\\s*:\\s*)(\"[^\"]*\"|[^,}\\]]+)";
-        return json.replaceAll(regex, "$1\"******\"");
+        return SENSITIVE_PATTERN.matcher(json).replaceAll("$1\"******\"");
     }
 
     /**
-     * 获取客户端真实IP
+     * 安全截断超长文本，防止大请求/大响应撑爆数据库日志表
      */
-    private String getIpAddr(HttpServletRequest request) {
-        String ip = request.getHeader("x-forwarded-for");
-        if (ip == null || ip.isEmpty() || "unknown".equalsIgnoreCase(ip)) {
-            ip = request.getHeader("Proxy-Client-IP");
+    private String truncate(String text, int maxLength) {
+        if (text == null || text.length() <= maxLength) {
+            return text;
         }
-        if (ip == null || ip.isEmpty() || "unknown".equalsIgnoreCase(ip)) {
-            ip = request.getHeader("WL-Proxy-Client-IP");
-        }
-        if (ip == null || ip.isEmpty() || "unknown".equalsIgnoreCase(ip)) {
-            ip = request.getRemoteAddr();
-        }
-        if (ip != null && ip.contains(",")) {
-            ip = ip.split(",")[0].trim();
-        }
-        return ip;
+        return text.substring(0, maxLength - TRUNCATED_SUFFIX.length()) + TRUNCATED_SUFFIX;
     }
 }

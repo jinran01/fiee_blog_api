@@ -36,6 +36,8 @@ public class PortalArticleController {
     public Result<IPage<ArticleListVO>> getPublishedArticlePage(
             @Parameter(description = "分页检索条件(支持标题、分类过滤)") ArticleQueryParam queryParam) {
         queryParam.setStatus(CommonConstants.Status.ARTICLE_PUBLISHED);
+        // 强制锁死仅查询未删除文章，防止前台通过 isDeleted=1 窥探回收站
+        queryParam.setIsDeleted(0);
         return Result.success(articleService.getArticlePage(queryParam));
     }
 

@@ -17,7 +17,8 @@ public @interface Log {
     String value() default "";
     
     /**
-     * 是否保存请求的响应结果 (若返回数据量过大，可设为 false 避免日志膨胀)
+     * 是否保存请求的响应结果（默认 false，避免大列表/大文本响应撑爆 tb_sys_log；
+     * 确需审计返回值的小体积接口可手动设为 true）
      */
-    boolean saveResponse() default true;
+    boolean saveResponse() default false;
 }

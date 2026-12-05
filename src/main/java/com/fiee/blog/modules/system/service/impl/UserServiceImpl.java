@@ -39,6 +39,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
@@ -80,6 +81,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     private RbacAuthCacheService rbacAuthCacheService;
 
     private static final String CODE_PREFIX = "USER_BIND:CODE:";
+    private static final String PROFILE_EMAIL_CODE_PREFIX = "blog:profile:email:code:";
+    private static final String PROFILE_EMAIL_RATE_PREFIX = "blog:profile:email:rate:";
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     @Override
     public RespLoginVO login(ReqLoginDTO loginDTO) {
 
@@ -270,10 +274,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             throw new BusinessException(401,"更新失败：当前登录状态已失效");
         }
 
-        // 修改更新字段
+        // 修改更新字段（密保邮箱已独立至 /user/profile/email 走验证码换绑，此处不再允许直接覆写 email）
         user.setNickname(profileDTO.getNickname().trim());
         user.setPhone(profileDTO.getPhone());
-        user.setEmail(profileDTO.getEmail());
         if (profileDTO.getAvatar() != null && !profileDTO.getAvatar().trim().isEmpty()) {
             user.setAvatar(profileDTO.getAvatar());
         }
@@ -542,6 +545,98 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         }
 
         return true;
+    }
+
+    @Override
+    public void sendProfileEmailCode(ProfileEmailCodeDTO dto) {
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+        User currentUser = this.getById(currentUserId);
+        if (currentUser == null) {
+            throw new BusinessException(401, "登录状态已失效，请重新登录");
+        }
+
+        String normalizedEmail = dto.getEmail().trim().toLowerCase();
+
+        // 1. 若与当前已绑定邮箱一致，提示无需重复换绑
+        if (currentUser.getEmail() != null && normalizedEmail.equalsIgnoreCase(currentUser.getEmail().trim())) {
+            throw new BusinessException(400, "该邮箱已与当前账号绑定，请输入新的邮箱地址");
+        }
+
+        // 2. 校验邮箱是否已被其他未删除账号占用
+        Long occupiedCount = baseMapper.selectCount(new LambdaQueryWrapper<User>()
+                .eq(User::getEmail, normalizedEmail)
+                .ne(User::getId, currentUserId)
+                .eq(User::getIsDeleted, 0));
+        if (occupiedCount != null && occupiedCount > 0) {
+            throw new BusinessException(400, "该邮箱已被其他账号绑定，请更换其他邮箱");
+        }
+
+        // 3. 60 秒发送频率限制（按用户 + 邮箱双重维度防刷，原子 SET NX EX）
+        String userRateKey = PROFILE_EMAIL_RATE_PREFIX + "uid:" + currentUserId;
+        String emailRateKey = PROFILE_EMAIL_RATE_PREFIX + "mail:" + normalizedEmail;
+        if (!Boolean.TRUE.equals(redisUtils.setIfAbsent(userRateKey, "1", 60, TimeUnit.SECONDS))) {
+            throw new BusinessException(429, "验证码发送过于频繁，请 60 秒后再试");
+        }
+        if (!Boolean.TRUE.equals(redisUtils.setIfAbsent(emailRateKey, "1", 60, TimeUnit.SECONDS))) {
+            redisUtils.delete(userRateKey);
+            throw new BusinessException(429, "该邮箱请求验证码过于频繁，请 60 秒后再试");
+        }
+
+        // 4. 生成 6 位安全随机数字验证码并写入 Redis（绑定 userId + email，5 分钟过期）
+        String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+        String codeKey = PROFILE_EMAIL_CODE_PREFIX + currentUserId + ":" + normalizedEmail;
+        redisUtils.set(codeKey, code, 5, TimeUnit.MINUTES);
+
+        // 5. 投递至 RabbitMQ 异步发送验证码邮件
+        Map<String, String> msgMap = new HashMap<>();
+        msgMap.put("email", normalizedEmail);
+        msgMap.put("code", code);
+        try {
+            rabbitTemplate.convertAndSend(MAIL_EXCHANGE, MAIL_CODE_ROUTING_KEY, msgMap);
+        } catch (Exception mqErr) {
+            // 投递失败时回滚验证码与频率锁，避免用户被迫空等 60 秒
+            redisUtils.delete(codeKey);
+            redisUtils.delete(userRateKey);
+            redisUtils.delete(emailRateKey);
+            throw new BusinessException(500, "验证码邮件投递失败，请稍后再试");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void bindProfileEmail(ProfileEmailBindDTO dto) {
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+        User currentUser = this.getById(currentUserId);
+        if (currentUser == null) {
+            throw new BusinessException(401, "登录状态已失效，请重新登录");
+        }
+
+        String normalizedEmail = dto.getEmail().trim().toLowerCase();
+        String inputCode = dto.getCode().trim();
+
+        // 1. 核对 Redis 验证码（校验 userId + email 绑定归属）
+        String codeKey = PROFILE_EMAIL_CODE_PREFIX + currentUserId + ":" + normalizedEmail;
+        String cachedCode = redisUtils.get(codeKey);
+        if (cachedCode == null || !cachedCode.equals(inputCode)) {
+            throw new BusinessException(400, "验证码错误或已过期，请重新获取");
+        }
+
+        // 2. 落库前二次校验邮箱唯一性，防止并发抢注
+        Long occupiedCount = baseMapper.selectCount(new LambdaQueryWrapper<User>()
+                .eq(User::getEmail, normalizedEmail)
+                .ne(User::getId, currentUserId)
+                .eq(User::getIsDeleted, 0));
+        if (occupiedCount != null && occupiedCount > 0) {
+            throw new BusinessException(400, "该邮箱已被其他账号绑定，请更换其他邮箱");
+        }
+
+        // 3. 更新当前用户密保邮箱
+        currentUser.setEmail(normalizedEmail);
+        currentUser.setUpdateTime(LocalDateTime.now());
+        this.updateById(currentUser);
+
+        // 4. 验证通过后立即销毁验证码，防止二次重放
+        redisUtils.delete(codeKey);
     }
 
     /**

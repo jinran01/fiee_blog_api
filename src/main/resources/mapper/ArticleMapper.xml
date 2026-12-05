@@ -62,7 +62,14 @@
                       AND ft.tag_name = #{param.tagName}
                 )
             </if>
-            AND a.is_deleted = 0
+            <choose>
+                <when test="param.isDeleted != null">
+                    AND a.is_deleted = #{param.isDeleted}
+                </when>
+                <otherwise>
+                    AND a.is_deleted = 0
+                </otherwise>
+            </choose>
         </where>
         <!-- 默认按创建时间倒序排列 -->
         ORDER BY a.is_top DESC, a.create_time DESC
@@ -150,5 +157,37 @@
     <!-- 🎯 新增：清除中间关联表数据的 SQL 映射 -->
     <delete id="deleteArticleTagsByArticleId">
         DELETE FROM tb_article_tag WHERE article_id = #{articleId}
+    </delete>
+    <!-- 绕过逻辑删除查询回收站文章，供恢复与彻底清除鉴权使用 -->
+    <select id="selectRecycledByIds" resultType="com.fiee.blog.modules.article.entity.Article">
+        SELECT *
+        FROM tb_article
+        WHERE is_deleted = 1
+          AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <!-- 一键恢复回收站文章 -->
+    <update id="restoreByIds">
+        UPDATE tb_article
+        SET is_deleted = 0,
+            update_time = NOW()
+        WHERE is_deleted = 1
+          AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </update>
+
+    <!-- 彻底物理删除回收站文章（仅允许删除已在回收站中的记录） -->
+    <delete id="physicalDeleteByIds">
+        DELETE FROM tb_article
+        WHERE is_deleted = 1
+          AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
     </delete>
 </mapper>

@@ -31,7 +31,6 @@ public class CategoryController {
         return Result.success(categoryService.getCategoryList());
     }
 
-    @Log("分页检索文章分类")
     @Operation(summary = "分页查询分类列表", description = "支持根据分类名称模糊搜索，用于后台管理页面渲染")
     @GetMapping("/page")
     public Result<IPage<Category>> getCategoryPage(

@@ -35,7 +35,6 @@ public class TagController {
         return Result.success(tagNames);
     }
 
-    @Log("分页检索标签")
     @Operation(summary = "分页查询标签列表", description = "支持模糊匹配过滤检索，提供后台标签管理模块使用")
     @GetMapping("/page")
     public Result<IPage<Tag>> getTagPage(

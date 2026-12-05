@@ -46,14 +46,12 @@ public class ArticleController {
         Long articleId = articleService.publishArticle(articleDTO);
         return Result.success(articleId);
     }
-    @Log("查询文章列表")
     @Operation(summary = "查询文章列表", description = "分页查询文章列表")
     @GetMapping("/list")
     public Result<IPage<ArticleListVO>> getArticleList(ArticleQueryParam articleQueryParam) {
         return Result.success(articleService.getArticlePage(articleQueryParam));
     }
 
-    @Log("获取文章详情进行编辑")
     @Operation(summary = "根据ID获取文章详细属性及正文相对路径", description = "反显文章模型并打包拉取关联标签")
     @GetMapping("/detail/{id}")
     public Result<ArticleDetailVO> getArticleDetail(@PathVariable("id") Long id) {
@@ -64,9 +62,9 @@ public class ArticleController {
      * 🎯 新增：删除文章物理接口
      * 对应前端 /api/article.js 中的 deleteArticleAPI(id) 接口
      */
-    @AccessLimit(seconds = 60, maxCount = 3)
-    @Log("物理删除文章")
-    @Operation(summary = "根据ID物理删除文章", description = "物理清除文章本体并清除其中间表的全部标签绑定数据")
+    @AccessLimit(seconds = 60, maxCount = 10)
+    @Log("文章移入回收站")
+    @Operation(summary = "根据ID将文章移入回收站（软删除）", description = "逻辑删除文章并下线ES索引，保留标签与互动数据以便后续恢复")
     @DeleteMapping("/delete/{id}")
     public Result<Void> deleteArticle(
             @Parameter(description = "待删除文章的ID", required = true) @PathVariable("id") Long id) {
@@ -75,11 +73,49 @@ public class ArticleController {
     }
 
     @AccessLimit(seconds = 60, maxCount = 10)
-    @Log("批量物理删除文章")
-    @Operation(summary = "批量物理删除文章", description = "根据ID集合批量删除文章，并同步清理关联关系、ES索引与Redis缓存")
+    @Log("批量将文章移入回收站")
+    @Operation(summary = "批量将文章移入回收站（软删除）", description = "批量逻辑删除文章并同步下线ES索引与前台缓存")
     @DeleteMapping("/delete/batch")
     public Result<Void> deleteArticlesBatch(@RequestBody List<Long> ids) {
         articleService.deleteArticlesBatch(ids);
+        return Result.success();
+    }
+
+    @AccessLimit(seconds = 60, maxCount = 20)
+    @Log("从回收站恢复文章")
+    @Operation(summary = "从回收站恢复单篇文章", description = "将回收站中的文章恢复正常，已发布文章自动重建ES索引")
+    @PutMapping("/restore/{id}")
+    public Result<Void> restoreArticle(
+            @Parameter(description = "待恢复文章的ID", required = true) @PathVariable("id") Long id) {
+        articleService.restoreArticle(id);
+        return Result.success();
+    }
+
+    @AccessLimit(seconds = 60, maxCount = 10)
+    @Log("批量从回收站恢复文章")
+    @Operation(summary = "从回收站批量恢复文章", description = "批量恢复回收站中的文章，已发布文章自动重建ES索引")
+    @PutMapping("/restore/batch")
+    public Result<Void> restoreArticlesBatch(@RequestBody List<Long> ids) {
+        articleService.restoreArticlesBatch(ids);
+        return Result.success();
+    }
+
+    @AccessLimit(seconds = 60, maxCount = 10)
+    @Log("彻底清除回收站文章")
+    @Operation(summary = "彻底物理删除回收站文章", description = "不可逆操作：仅允许彻底清除已在回收站中的文章，同步删除标签/点赞/收藏及缓存")
+    @DeleteMapping("/purge/{id}")
+    public Result<Void> purgeArticle(
+            @Parameter(description = "待彻底清除的文章ID", required = true) @PathVariable("id") Long id) {
+        articleService.purgeArticle(id);
+        return Result.success();
+    }
+
+    @AccessLimit(seconds = 60, maxCount = 5)
+    @Log("批量彻底清除回收站文章")
+    @Operation(summary = "批量彻底物理删除回收站文章", description = "不可逆操作：批量彻底清除已在回收站中的文章及全部关联数据")
+    @DeleteMapping("/purge/batch")
+    public Result<Void> purgeArticlesBatch(@RequestBody List<Long> ids) {
+        articleService.purgeArticlesBatch(ids);
         return Result.success();
     }
 

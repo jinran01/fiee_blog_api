@@ -67,7 +67,6 @@ public class BlogCommentController {
      * 🎯 对应前端 getCommentPageAPI
      * 后台分页/条件查询文章评论列表
      */
-    @Log(value = "后台获取评论列表")
     @Operation(summary = "后台获取评论列表", description = "后台获取评论列表")
     @GetMapping("/comment/page")
     public Result<IPage<Comment>> getCommentPage(CommentQueryParam queryParam) {

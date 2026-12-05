@@ -67,6 +67,21 @@ public interface ArticleMapper extends BaseMapper<Article> {
      * 查询Rss文章
      */
     List<RssArticleDTO> selectLatestRssArticles(@Param("limit") int limit);
+
+    /**
+     * 绕过逻辑删除，查询回收站中的文章（is_deleted = 1）
+     */
+    List<Article> selectRecycledByIds(@Param("ids") List<Long> ids);
+
+    /**
+     * 将回收站中的文章恢复为正常状态（is_deleted: 1 -> 0）
+     */
+    int restoreByIds(@Param("ids") List<Long> ids);
+
+    /**
+     * 彻底物理删除回收站中的文章（仅限 is_deleted = 1）
+     */
+    int physicalDeleteByIds(@Param("ids") List<Long> ids);
 }
 
 

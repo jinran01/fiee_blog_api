@@ -107,8 +107,8 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         } else {
             // ================= 更新文章分支 =================
             Article oldArticle = this.getById(dto.getId());
-            if (oldArticle == null) {
-                throw new BusinessException(404, "目标文章不存在或已被移除");
+            if (oldArticle == null || Objects.equals(oldArticle.getIsDeleted(), 1)) {
+                throw new BusinessException(404, "目标文章不存在或已在回收站中，请先恢复后再编辑");
             }
             if (!Objects.equals(oldArticle.getCreator(), currentUserId) && !StpUtil.hasRole("admin")) {
                 throw new BusinessException(403, "安全验证未通过：您无权修改他人的作品");
@@ -193,10 +193,10 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
      */
     @Override
     public ArticleDetailVO getArticleDetail(Long articleId, boolean publishedOnly, boolean incrementViews) {
-        // 1. 查询文章基础实体并优先做状态拦截
+        // 1. 查询文章基础实体并优先做状态拦截（回收站文章不可直接阅读/编辑）
         Article article = this.getById(articleId);
-        if (article == null) {
-            throw new BusinessException(404, "目标文章不存在或已被移除");
+        if (article == null || Objects.equals(article.getIsDeleted(), 1)) {
+            throw new BusinessException(404, "目标文章不存在或已被移入回收站");
         }
         if (publishedOnly && !Objects.equals(article.getStatus(), CommonConstants.Status.ARTICLE_PUBLISHED)) {
             throw new BusinessException(404, "访问被拒绝：文章尚未发布或已被作者下架");
@@ -246,17 +246,19 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             detailVO.setIsStarred(hasUserStarredArticle(articleId, loginUserId));
         }
 
-        // 6. 上一篇 / 下一篇已发布文章
+        // 6. 上一篇 / 下一篇已发布且未删除的文章
         Map<String, AdjacentArticleDTO> adjacentMap = new HashMap<>();
         Article prev = this.getOne(new LambdaQueryWrapper<Article>()
                 .lt(Article::getId, articleId)
                 .eq(Article::getStatus, CommonConstants.Status.ARTICLE_PUBLISHED)
+                .eq(Article::getIsDeleted, 0)
                 .orderByDesc(Article::getId)
                 .last("LIMIT 1"));
 
         Article next = this.getOne(new LambdaQueryWrapper<Article>()
                 .gt(Article::getId, articleId)
                 .eq(Article::getStatus, CommonConstants.Status.ARTICLE_PUBLISHED)
+                .eq(Article::getIsDeleted, 0)
                 .orderByAsc(Article::getId)
                 .last("LIMIT 1"));
 
@@ -405,86 +407,148 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
     }
 
     /**
-     * 🎯 删除文章及其关联关系（事务提交后同步清理 ES 索引与 Redis 缓存）
+     * 🎯 将单篇文章移入回收站（软删除：is_deleted = 1）
+     * 保留标签/点赞/收藏关系表以便后续一键恢复；事务提交后下线 ES 搜索索引与前台分类/标签缓存
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteArticle(Long id) {
-        Article article = this.getById(id);
-        if (article == null) {
-            throw new BusinessException(404, "目标文章不存在或已被删除");
-        }
-
-        Long currentUserId = StpUtil.getLoginIdAsLong();
-        if (!Objects.equals(article.getCreator(), currentUserId) && !StpUtil.hasRole("admin")) {
-            throw new BusinessException(403, "安全验证未通过：您无权删除他人的作品");
-        }
-
-        // 1. 级联清理关联关系表（标签、点赞、收藏）
-        baseMapper.deleteArticleTagsByArticleId(id);
-        articleLikeMapper.delete(new LambdaQueryWrapper<ArticleLike>().eq(ArticleLike::getArticleId, id));
-        articleStarMapper.delete(new LambdaQueryWrapper<ArticleStar>().eq(ArticleStar::getArticleId, id));
-
-        // 2. 删除文章本体
-        this.removeById(id);
-
-        // 3. 事务提交后同步清理 Elasticsearch 文档及 Redis 缓存，确保前台检索与统计完全一致
-        TransactionAfterCommitUtils.runAfterCommit(() -> {
-            deleteEsDocumentSafely(id);
-            redisUtils.delete(Arrays.asList(
-                    KEY_VIEWS + id,
-                    KEY_USER_LIKE + id,
-                    KEY_USER_STAR + id,
-                    TAG_LIST_KEY,
-                    CATEGORY_LIST_KEY
-            ));
-            redisUtils.sRemove(ARTICLE_METRICS_DIRTY_KEY, String.valueOf(id));
-        });
+        deleteArticlesBatch(Collections.singletonList(id));
     }
 
     /**
-     * 批量物理删除文章及关联关系（校验权限，事务提交后同步清理 ES 索引与 Redis 缓存）
+     * 批量将文章移入回收站（软删除：is_deleted = 1）
+     * 保留标签/点赞/收藏关联表以便恢复；事务提交后同步下线 ES 索引与前台分类/标签缓存
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteArticlesBatch(List<Long> ids) {
-        if (ids == null || ids.isEmpty()) {
-            throw new BusinessException(400, "请选择要删除的文章");
-        }
-        List<Long> distinctIds = ids.stream()
-                .filter(Objects::nonNull)
-                .distinct()
-                .collect(Collectors.toList());
-        if (distinctIds.isEmpty()) {
-            throw new BusinessException(400, "请选择要删除的文章");
-        }
+        List<Long> distinctIds = sanitizeIds(ids, "请选择要移入回收站的文章");
 
-        List<Article> articles = this.listByIds(distinctIds);
+        List<Article> articles = this.list(new LambdaQueryWrapper<Article>()
+                .in(Article::getId, distinctIds)
+                .eq(Article::getIsDeleted, 0));
         if (articles == null || articles.isEmpty()) {
-            throw new BusinessException(404, "目标文章不存在或已被删除");
+            throw new BusinessException(404, "目标文章不存在或已在回收站中");
         }
 
-        Long currentUserId = StpUtil.getLoginIdAsLong();
-        boolean isAdmin = StpUtil.hasRole("admin");
-        if (!isAdmin) {
-            for (Article article : articles) {
-                if (!Objects.equals(article.getCreator(), currentUserId)) {
-                    throw new BusinessException(403, "安全验证未通过：您无权删除他人的作品");
-                }
-            }
-        }
+        assertCanManageArticles(articles, "安全验证未通过：您无权删除他人的作品");
 
         List<Long> existIds = articles.stream().map(Article::getId).collect(Collectors.toList());
 
-        // 1. 批量清理关联表（标签、点赞、收藏）
+        // 逻辑删除：仅置 is_deleted = 1，不清空标签/点赞/收藏关联，便于一键恢复
+        this.update()
+                .set("is_deleted", 1)
+                .set("update_time", LocalDateTime.now())
+                .in("id", existIds)
+                .eq("is_deleted", 0)
+                .update();
+
+        // 事务提交后从 ES 下线搜索索引，并刷新前台分类/标签统计缓存
+        TransactionAfterCommitUtils.runAfterCommit(() -> {
+            for (Long articleId : existIds) {
+                deleteEsDocumentSafely(articleId);
+            }
+            redisUtils.delete(Arrays.asList(TAG_LIST_KEY, CATEGORY_LIST_KEY));
+        });
+    }
+
+    /**
+     * 从回收站恢复单篇文章
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void restoreArticle(Long id) {
+        restoreArticlesBatch(Collections.singletonList(id));
+    }
+
+    /**
+     * 从回收站批量恢复文章（is_deleted: 1 -> 0）
+     * 事务提交后：刷新分类/标签缓存，并对恢复后为已发布(status=1)的文章异步重建 ES 搜索索引
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void restoreArticlesBatch(List<Long> ids) {
+        List<Long> distinctIds = sanitizeIds(ids, "请选择要恢复的文章");
+
+        List<Article> recycledArticles = baseMapper.selectRecycledByIds(distinctIds);
+        if (recycledArticles == null || recycledArticles.isEmpty()) {
+            throw new BusinessException(404, "回收站中未找到目标文章");
+        }
+
+        assertCanManageArticles(recycledArticles, "安全验证未通过：您无权恢复他人的作品");
+
+        List<Long> existIds = recycledArticles.stream().map(Article::getId).collect(Collectors.toList());
+        baseMapper.restoreByIds(existIds);
+
+        // 提前组装已发布文章的 ES 同步消息，待事务提交后投递 MQ 重建索引
+        List<ArticleSyncSearchDTO> esSyncMessages = new ArrayList<>();
+        for (Article article : recycledArticles) {
+            if (Objects.equals(article.getStatus(), CommonConstants.Status.ARTICLE_PUBLISHED)) {
+                String authorName = "匿名作者";
+                if (article.getCreator() != null) {
+                    User author = userService.getById(article.getCreator());
+                    if (author != null) {
+                        authorName = author.getUsername();
+                    }
+                }
+                ArticleSyncSearchDTO syncMsg = new ArticleSyncSearchDTO();
+                syncMsg.setId(article.getId());
+                syncMsg.setTitle(article.getTitle());
+                syncMsg.setSummary(article.getSummary());
+                syncMsg.setAuthorName(authorName);
+                syncMsg.setOssPath(article.getContent());
+                esSyncMessages.add(syncMsg);
+            }
+        }
+
+        TransactionAfterCommitUtils.runAfterCommit(() -> {
+            redisUtils.delete(Arrays.asList(TAG_LIST_KEY, CATEGORY_LIST_KEY));
+            for (ArticleSyncSearchDTO syncMsg : esSyncMessages) {
+                try {
+                    rabbitTemplate.convertAndSend(ARTICLE_SEARCH_EXCHANGE, ARTICLE_SEARCH_ROUTING_KEY, syncMsg);
+                } catch (Exception mqErr) {
+                    log.error("❌ [文章恢复] 事务提交后投递 ES 重建消息失败，文章ID: {}", syncMsg.getId(), mqErr);
+                }
+            }
+        });
+    }
+
+    /**
+     * 彻底物理删除单篇回收站文章（不可恢复）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void purgeArticle(Long id) {
+        purgeArticlesBatch(Collections.singletonList(id));
+    }
+
+    /**
+     * 批量彻底物理删除回收站文章（仅允许清除已在回收站中的记录，级联清理关联表、ES与Redis缓存）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void purgeArticlesBatch(List<Long> ids) {
+        List<Long> distinctIds = sanitizeIds(ids, "请选择要彻底清除的文章");
+
+        List<Article> recycledArticles = baseMapper.selectRecycledByIds(distinctIds);
+        if (recycledArticles == null || recycledArticles.isEmpty()) {
+            throw new BusinessException(404, "回收站中未找到目标文章（仅允许彻底清除回收站内的文章）");
+        }
+
+        assertCanManageArticles(recycledArticles, "安全验证未通过：您无权彻底清除他人的作品");
+
+        List<Long> existIds = recycledArticles.stream().map(Article::getId).collect(Collectors.toList());
+
+        // 1. 级联清理关联关系表（标签、点赞、收藏）
         articleTagService.remove(new LambdaQueryWrapper<ArticleTag>().in(ArticleTag::getArticleId, existIds));
         articleLikeMapper.delete(new LambdaQueryWrapper<ArticleLike>().in(ArticleLike::getArticleId, existIds));
         articleStarMapper.delete(new LambdaQueryWrapper<ArticleStar>().in(ArticleStar::getArticleId, existIds));
 
-        // 2. 批量删除文章本体
-        this.removeByIds(existIds);
+        // 2. 物理删除回收站文章本体
+        baseMapper.physicalDeleteByIds(existIds);
 
-        // 3. 事务提交后同步清理 ES 文档与 Redis 缓存
+        // 3. 事务提交后彻底清理 ES 索引与全部相关 Redis 缓存
         TransactionAfterCommitUtils.runAfterCommit(() -> {
             List<String> keysToDelete = new ArrayList<>();
             keysToDelete.add(TAG_LIST_KEY);
@@ -503,6 +567,32 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
                 redisUtils.sRemove(ARTICLE_METRICS_DIRTY_KEY, dirtyMembers.toArray());
             }
         });
+    }
+
+    private List<Long> sanitizeIds(List<Long> ids, String emptyMsg) {
+        if (ids == null || ids.isEmpty()) {
+            throw new BusinessException(400, emptyMsg);
+        }
+        List<Long> distinctIds = ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (distinctIds.isEmpty()) {
+            throw new BusinessException(400, emptyMsg);
+        }
+        return distinctIds;
+    }
+
+    private void assertCanManageArticles(List<Article> articles, String forbiddenMsg) {
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+        if (StpUtil.hasRole("admin")) {
+            return;
+        }
+        for (Article article : articles) {
+            if (!Objects.equals(article.getCreator(), currentUserId)) {
+                throw new BusinessException(403, forbiddenMsg);
+            }
+        }
     }
 
     /**

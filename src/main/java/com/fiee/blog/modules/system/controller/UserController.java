@@ -95,6 +95,24 @@ public class UserController {
         userService.updatePassword(passwordDTO);
         return Result.success();
     }
+
+    @AccessLimit(seconds = 60, maxCount = 3)
+    @Log("发送个人中心换绑邮箱验证码")
+    @Operation(summary = "发送换绑邮箱验证码", description = "校验邮箱格式与唯一性，60秒防刷限制，发送6位数字验证码（5分钟有效）")
+    @PostMapping("/user/profile/email/code")
+    public Result<Void> sendProfileEmailCode(@Validated @RequestBody ProfileEmailCodeDTO dto) {
+        userService.sendProfileEmailCode(dto);
+        return Result.success();
+    }
+
+    @AccessLimit(seconds = 60, maxCount = 5)
+    @Log("验证并更换个人密保邮箱")
+    @Operation(summary = "验证并更新邮箱", description = "核对 Redis 验证码，通过后更新当前登录用户邮箱并删除验证码")
+    @PostMapping("/user/profile/email")
+    public Result<Void> bindProfileEmail(@Validated @RequestBody ProfileEmailBindDTO dto) {
+        userService.bindProfileEmail(dto);
+        return Result.success();
+    }
     /**
      * 2. 新增用户
      * 前端对应: submitForm() (没有 formData.id 的情况)

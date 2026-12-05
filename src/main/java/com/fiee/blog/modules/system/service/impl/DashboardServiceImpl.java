@@ -5,12 +5,17 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fiee.blog.modules.article.entity.Article;
 import com.fiee.blog.modules.article.entity.Comment;
+import com.fiee.blog.modules.article.entity.Message;
 import com.fiee.blog.modules.article.mapper.ArticleMapper;
 import com.fiee.blog.modules.article.mapper.CommentMapper;
+import com.fiee.blog.modules.article.mapper.MessageMapper;
+import com.fiee.blog.modules.system.entity.FriendLink;
 import com.fiee.blog.modules.system.entity.User;
 import com.fiee.blog.modules.system.entity.VisitLog;
+import com.fiee.blog.modules.system.mapper.FriendLinkMapper;
 import com.fiee.blog.modules.system.mapper.UserMapper;
 import com.fiee.blog.modules.system.model.vo.DashboardStatsVO;
+import com.fiee.blog.modules.system.model.vo.TodoSummaryVO;
 import com.fiee.blog.modules.system.service.DashboardService;
 import com.fiee.blog.modules.system.service.VisitLogService;
 import com.fiee.blog.utils.RedisUtils;
@@ -41,6 +46,10 @@ public class DashboardServiceImpl implements DashboardService {
     private UserMapper userMapper;
     @Autowired
     private CommentMapper commentMapper;
+    @Autowired
+    private FriendLinkMapper friendLinkMapper;
+    @Autowired
+    private MessageMapper messageMapper;
     @Autowired
     private RedisUtils redisUtils;
     @Override
@@ -270,5 +279,36 @@ public class DashboardServiceImpl implements DashboardService {
         // ================== 核心实现结束 ==================
 
         return vo;
+    }
+
+    @Override
+    public TodoSummaryVO getTodoSummary() {
+        // 1. 待审核评论（status = 0）
+        Long pendingComments = commentMapper.selectCount(
+                new LambdaQueryWrapper<Comment>().eq(Comment::getStatus, 0));
+        // 2. 待审核友链申请（status = 0）
+        Long pendingLinks = friendLinkMapper.selectCount(
+                new LambdaQueryWrapper<FriendLink>().eq(FriendLink::getStatus, 0));
+        // 3. 草稿箱文章（status = 0 且未进入回收站）
+        Long draftArticles = articleMapper.selectCount(
+                new LambdaQueryWrapper<Article>()
+                        .eq(Article::getStatus, 0)
+                        .eq(Article::getIsDeleted, 0));
+        // 4. 已隐藏留言（status = 1）
+        Long hiddenMessages = messageMapper.selectCount(
+                new LambdaQueryWrapper<Message>().eq(Message::getStatus, 1));
+
+        long commentCount = pendingComments != null ? pendingComments : 0L;
+        long linkCount = pendingLinks != null ? pendingLinks : 0L;
+        long draftCount = draftArticles != null ? draftArticles : 0L;
+        long hiddenMsgCount = hiddenMessages != null ? hiddenMessages : 0L;
+
+        return TodoSummaryVO.builder()
+                .total(commentCount + linkCount)
+                .pendingComments(commentCount)
+                .pendingLinks(linkCount)
+                .draftArticles(draftCount)
+                .hiddenMessages(hiddenMsgCount)
+                .build();
     }
 }

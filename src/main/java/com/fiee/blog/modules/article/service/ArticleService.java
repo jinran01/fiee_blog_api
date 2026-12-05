@@ -53,7 +53,30 @@ public interface ArticleService extends IService<Article> {
     /**
      * 批量物理删除文章及关联数据，事务提交后同步清理 ES 索引与 Redis 缓存
      */
+    /**
+     * 批量移入回收站（软删除，保留关联数据以便恢复）
+     */
     void deleteArticlesBatch(List<Long> ids);
+
+    /**
+     * 从回收站恢复单篇文章
+     */
+    void restoreArticle(Long id);
+
+    /**
+     * 从回收站批量恢复文章
+     */
+    void restoreArticlesBatch(List<Long> ids);
+
+    /**
+     * 彻底物理删除单篇回收站文章（不可恢复）
+     */
+    void purgeArticle(Long id);
+
+    /**
+     * 彻底物理删除多篇回收站文章（不可恢复）
+     */
+    void purgeArticlesBatch(List<Long> ids);
 
     /**
      * 快捷切换文章发布状态（0-草稿, 1-已发布），事务提交后同步 ES 索引与前台缓存
