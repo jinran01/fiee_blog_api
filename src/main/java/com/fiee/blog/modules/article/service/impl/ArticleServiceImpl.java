@@ -110,7 +110,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             if (oldArticle == null) {
                 throw new BusinessException(404, "目标文章不存在或已被移除");
             }
-            if (!oldArticle.getCreator().equals(currentUserId)) {
+            if (!Objects.equals(oldArticle.getCreator(), currentUserId) && !StpUtil.hasRole("admin")) {
                 throw new BusinessException(403, "安全验证未通过：您无权修改他人的作品");
             }
             article.setCreator(oldArticle.getCreator());
@@ -416,7 +416,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
         }
 
         Long currentUserId = StpUtil.getLoginIdAsLong();
-        if (!article.getCreator().equals(currentUserId)) {
+        if (!Objects.equals(article.getCreator(), currentUserId) && !StpUtil.hasRole("admin")) {
             throw new BusinessException(403, "安全验证未通过：您无权删除他人的作品");
         }
 
