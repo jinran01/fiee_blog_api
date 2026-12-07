@@ -31,4 +31,5 @@ public interface CommentService extends IService<Comment> {
     IPage<Comment> getCommentPage(CommentQueryParam queryParam);
     boolean auditComment(CommentAuditDTO  auditDTO);
     boolean deleteCommentWithChildren(Long id);
+    boolean deleteCommentsBatch(List<Long> ids);
 }

@@ -1,6 +1,7 @@
 package com.fiee.blog.modules.article.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.util.Date;
@@ -23,6 +24,12 @@ public class Comment {
      * 关联的文章ID
      */
     private Long articleId;
+
+    /**
+     * 关联的文章标题（非数据库列，后台分页查询时批量回填）
+     */
+    @TableField(exist = false)
+    private String articleTitle;
 
     /**
      * 发表用户ID

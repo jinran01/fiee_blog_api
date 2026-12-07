@@ -20,6 +20,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 
 @RestController
 @RequestMapping("/api/v1")
@@ -97,6 +99,18 @@ public class BlogCommentController {
     @DeleteMapping("/comment/delete/{id}")
     public Result<Boolean> deleteComment(@PathVariable Long id) {
         boolean success = commentService.deleteCommentWithChildren(id);
+        return Result.success(success);
+    }
+
+    /**
+     * 后台批量删除评论（级联清理子回复，与留言批量删除风格一致）
+     */
+    @AccessLimit(seconds = 60, maxCount = 10)
+    @Log(value = "后台批量删除评论")
+    @Operation(summary = "后台批量删除评论", description = "批量删除评论并级联清除其下属子回复，单次最多100条")
+    @DeleteMapping("/comment/delete")
+    public Result<Boolean> deleteCommentsBatch(@RequestBody List<Long> ids) {
+        boolean success = commentService.deleteCommentsBatch(ids);
         return Result.success(success);
     }
 }

@@ -44,10 +44,10 @@ public class LogAspect {
 
     /**
      * 预编译敏感字段脱敏正则（不区分大小写）
-     * 匹配如: password, token, phone, mobile, secret, payKey, cardNo
+     * 匹配如: password, oldPassword, newPassword, token, phone, mobile, secret, payKey, cardNo, emailCode, verifyCode, code
      */
     private static final Pattern SENSITIVE_PATTERN = Pattern.compile(
-            "(?i)(\"(password|token|phone|mobile|secret|payKey|cardNo)\"\\s*:\\s*)(\"[^\"]*\"|[^,}\\]]+)"
+            "(?i)(\"[^\"]*(password|token|phone|mobile|secret|payKey|cardNo|emailCode|verifyCode)\"\\s*:\\s*|\"code\"\\s*:\\s*)(\"[^\"]*\"|[^,}\\]]+)"
     );
 
     private final ObjectMapper objectMapper;

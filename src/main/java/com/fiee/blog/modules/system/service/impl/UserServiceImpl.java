@@ -521,8 +521,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     public boolean sendEmailCode(String email) {
         String codeKey = "USER_BIND:CODE:" + email;
 
-        // 2. 生成 6 位随机验证码
-        String code = String.valueOf((int) ((Math.random() * 9 + 1) * 100000));
+        // 2. 使用加密安全随机数生成 6 位数字验证码
+        String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
 
         // 3. 塞入 Redis，5 分钟生存线槽
         redisUtils.set(codeKey, code, 5, TimeUnit.MINUTES);
@@ -635,8 +635,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         currentUser.setUpdateTime(LocalDateTime.now());
         this.updateById(currentUser);
 
-        // 4. 验证通过后立即销毁验证码，防止二次重放
-        redisUtils.delete(codeKey);
+        // 4. 事务提交后销毁验证码，防止二次重放且避免事务回滚误删有效验证码
+        TransactionAfterCommitUtils.runAfterCommit(() -> redisUtils.delete(codeKey));
     }
 
     /**

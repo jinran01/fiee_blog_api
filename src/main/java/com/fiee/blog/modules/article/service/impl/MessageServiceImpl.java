@@ -112,6 +112,9 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
         if (queryParams.getNickname() != null && !queryParams.getNickname().trim().isEmpty()) {
             wrapper.like(Message::getNickname, queryParams.getNickname().trim());
         }
+        if (queryParams.getStatus() != null) {
+            wrapper.eq(Message::getStatus, queryParams.getStatus());
+        }
         wrapper.orderByDesc(Message::getCreateTime);
         return this.page(page, wrapper);
     }

@@ -10,7 +10,7 @@
             c.category_name,
             COUNT(a.id) AS count
         FROM tb_category c
-            LEFT JOIN tb_article a ON c.id = a.category_id AND a.status = 1
+            LEFT JOIN tb_article a ON c.id = a.category_id AND a.status = 1 AND a.is_deleted = 0
         GROUP BY c.id, c.category_name
         ORDER BY count DESC, c.create_time DESC
     </select>

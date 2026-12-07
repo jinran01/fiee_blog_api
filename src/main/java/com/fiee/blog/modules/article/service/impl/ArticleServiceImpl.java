@@ -280,8 +280,8 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             throw new NotLoginException("未登录", null, null);
         }
         Article article = this.getById(articleId);
-        if (article == null) {
-            throw new BusinessException(404, "目标文章不存在");
+        if (article == null || Objects.equals(article.getIsDeleted(), 1)) {
+            throw new BusinessException(404, "目标文章不存在或已被移入回收站");
         }
 
         Long userId = StpUtil.getLoginIdAsLong();
@@ -350,8 +350,8 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             throw new NotLoginException("未登录", null, null);
         }
         Article article = this.getById(articleId);
-        if (article == null) {
-            throw new BusinessException(404, "目标文章不存在");
+        if (article == null || Objects.equals(article.getIsDeleted(), 1)) {
+            throw new BusinessException(404, "目标文章不存在或已被移入回收站");
         }
 
         Long userId = StpUtil.getLoginIdAsLong();
@@ -605,8 +605,8 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             throw new BusinessException(400, "非法文章状态：仅支持 0(草稿) 或 1(已发布)");
         }
         Article article = this.getById(id);
-        if (article == null) {
-            throw new BusinessException(404, "目标文章不存在或已被移除");
+        if (article == null || Objects.equals(article.getIsDeleted(), 1)) {
+            throw new BusinessException(404, "目标文章不存在或已在回收站中，请先恢复后再操作");
         }
         Long currentUserId = StpUtil.getLoginIdAsLong();
         if (!Objects.equals(article.getCreator(), currentUserId) && !StpUtil.hasRole("admin")) {
@@ -666,8 +666,8 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article>
             throw new BusinessException(400, "非法置顶状态：仅支持 0(取消置顶) 或 1(置顶)");
         }
         Article article = this.getById(id);
-        if (article == null) {
-            throw new BusinessException(404, "目标文章不存在或已被移除");
+        if (article == null || Objects.equals(article.getIsDeleted(), 1)) {
+            throw new BusinessException(404, "目标文章不存在或已在回收站中，请先恢复后再操作");
         }
         Long currentUserId = StpUtil.getLoginIdAsLong();
         if (!Objects.equals(article.getCreator(), currentUserId) && !StpUtil.hasRole("admin")) {

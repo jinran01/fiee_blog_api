@@ -308,6 +308,17 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         if (queryParam.getArticleId() != null) {
             wrapper.eq(Comment::getArticleId, queryParam.getArticleId());
         }
+        if (StringUtils.isNotBlank(queryParam.getArticleTitle())) {
+            List<Article> matchedArticles = articleService.list(new LambdaQueryWrapper<Article>()
+                    .select(Article::getId)
+                    .eq(Article::getIsDeleted, 0)
+                    .like(Article::getTitle, queryParam.getArticleTitle().trim()));
+            if (matchedArticles == null || matchedArticles.isEmpty()) {
+                return page;
+            }
+            List<Long> matchedIds = matchedArticles.stream().map(Article::getId).collect(Collectors.toList());
+            wrapper.in(Comment::getArticleId, matchedIds);
+        }
         if (StringUtils.isNotBlank(queryParam.getNickname())) {
             wrapper.like(Comment::getNickname, queryParam.getNickname());
         }
@@ -316,7 +327,35 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         wrapper.orderByAsc(Comment::getStatus)
                 .orderByDesc(Comment::getCreateTime);
 
-        return baseMapper.selectPage(page, wrapper);
+        IPage<Comment> resultPage = baseMapper.selectPage(page, wrapper);
+
+        // 3. 批量回填 articleTitle（1 条 IN 查询避免 N+1；已物理/逻辑删除的文章保持 null 由前端降级展示）
+        List<Comment> records = resultPage.getRecords();
+        if (records != null && !records.isEmpty()) {
+            List<Long> articleIds = records.stream()
+                    .map(Comment::getArticleId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .collect(Collectors.toList());
+            if (!articleIds.isEmpty()) {
+                List<Article> articles = articleService.list(new LambdaQueryWrapper<Article>()
+                        .select(Article::getId, Article::getTitle)
+                        .eq(Article::getIsDeleted, 0)
+                        .in(Article::getId, articleIds));
+                Map<Long, String> titleMap = new HashMap<>();
+                if (articles != null) {
+                    for (Article article : articles) {
+                        titleMap.put(article.getId(), article.getTitle());
+                    }
+                }
+                for (Comment record : records) {
+                    if (record.getArticleId() != null) {
+                        record.setArticleTitle(titleMap.get(record.getArticleId()));
+                    }
+                }
+            }
+        }
+        return resultPage;
     }
 
     @Override
@@ -374,6 +413,31 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
 
         // 2. 后除根：删除当前评论本身
         return baseMapper.deleteById(id) > 0;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteCommentsBatch(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw new BusinessException(400, "请选择需要删除的评论");
+        }
+        List<Long> distinctIds = ids.stream()
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .collect(Collectors.toList());
+        if (distinctIds.isEmpty()) {
+            throw new BusinessException(400, "请选择需要删除的评论");
+        }
+        if (distinctIds.size() > 100) {
+            throw new BusinessException(400, "单次批量删除评论不能超过 100 条");
+        }
+
+        // 一并级联删除所选评论及其下属所有子回复，避免产生孤儿回复
+        baseMapper.delete(new LambdaQueryWrapper<Comment>()
+                .in(Comment::getId, distinctIds)
+                .or()
+                .in(Comment::getParentId, distinctIds));
+        return true;
     }
 
 

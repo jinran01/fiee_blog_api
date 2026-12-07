@@ -15,4 +15,7 @@ public class MessageQueryParams extends BasePageParam {
     // 模糊检索过滤字段
     private String nickname;
     private String content;
+
+    // 留言状态过滤：0-已通过(显示)，1-已隐藏；不传查全部
+    private Integer status;
 }
