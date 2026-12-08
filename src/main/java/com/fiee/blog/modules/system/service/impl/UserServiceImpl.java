@@ -1,5 +1,6 @@
 package com.fiee.blog.modules.system.service.impl;
 
+import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.secure.BCrypt;
 import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -13,8 +14,10 @@ import com.fiee.blog.modules.article.mapper.ArticleMapper;
 import com.fiee.blog.modules.system.entity.Role;
 import com.fiee.blog.modules.system.entity.SysConfig;
 import com.fiee.blog.modules.system.entity.User;
+import com.fiee.blog.modules.system.entity.UserOauth;
 import com.fiee.blog.modules.system.entity.UserRole;
 import com.fiee.blog.modules.system.mapper.UserMapper;
+import com.fiee.blog.modules.system.mapper.UserOauthMapper;
 import com.fiee.blog.modules.system.model.dto.*;
 import com.fiee.blog.modules.system.model.vo.RespLoginVO;
 import com.fiee.blog.modules.system.model.vo.UserProfileVO;
@@ -79,6 +82,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     private Validator validator;
     @Autowired
     private RbacAuthCacheService rbacAuthCacheService;
+    @Autowired
+    private UserOauthMapper userOauthMapper;
 
     private static final String CODE_PREFIX = "USER_BIND:CODE:";
     private static final String PROFILE_EMAIL_CODE_PREFIX = "blog:profile:email:code:";
@@ -87,21 +92,27 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     @Override
     public RespLoginVO login(ReqLoginDTO loginDTO) {
 
-        // 1. 根据用户名查询数据库 (使用 MyBatis-Plus 的 Lambda 表达式防 SQL 注入)
+        // 1. 支持使用【用户名】或【已绑定邮箱】登录
+        String account = loginDTO.username() != null ? loginDTO.username().trim() : "";
         User user = this.getOne(new LambdaQueryWrapper<User>()
-                .eq(User::getUsername, loginDTO.username())
-                .eq(User::getIsDeleted, 0) // 确保用户未被逻辑删除
+                .eq(User::getIsDeleted, 0)
+                .and(w -> w.eq(User::getUsername, account).or().eq(User::getEmail, account))
+                .last("LIMIT 1")
         );
 
         // 2. 账号存在性校验
         if (user == null) {
-            // 为了安全，生产环境通常提示“用户名或密码错误”，这里写具体方便你调试
-            throw new BusinessException(401,"用户名或密码错误");
+            throw new BusinessException(401, "用户名或密码错误");
         }
 
         // 3. 账号状态校验 (0-禁用，1-正常)
         if (user.getStatus() == 0) {
-            throw new BusinessException(403,"该账号已被禁用，请联系管理员");
+            throw new BusinessException(403, "该账号已被禁用，请联系管理员");
+        }
+
+        // 3.5 第三方快捷登录且尚未设置本地密码的账号，给出清晰引导
+        if (Objects.equals(user.getHasPassword(), 0)) {
+            throw new BusinessException(400, "该账号尚未设置登录密码，请先使用 QQ/GitHub 登录并在个人中心设置密码");
         }
         // 4. 核心：密码 BCrypt 强哈希校验
         // loginDTO.password() 是前端传来的明文，user.getPassword() 是数据库存的密文
@@ -175,6 +186,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         user.setNickname("fiee_" + randomSuffix);
         // 🔒 使用 BCrypt 进行安全哈希加盐加密，拒绝明文落库
         user.setPassword(BCrypt.hashpw(registerDTO.getPassword()));
+        user.setHasPassword(1);
         user.setAvatar(defaultAvatar.getConfigValue());
         // 设置默认状态 (1-正常, 0-禁用) 以及默认角色 (如普通会员 user)
         user.setStatus(1);
@@ -214,6 +226,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         // 3. 将新密码剔除首尾空白后，使用 BCrypt 进行高强度单向散列加密
         String hashedNewPassword = BCrypt.hashpw(resetDTO.getPassword().trim(), BCrypt.gensalt());
         user.setPassword(hashedNewPassword);
+        user.setHasPassword(1);
         user.setUpdateTime(LocalDateTime.now());
         this.updateById(user);
 
@@ -253,7 +266,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
                 if (token == null || token.isBlank()) {
                     continue;
                 }
-                if (StpUtil.getLoginIdByToken(token) == null) {
+                Object loginId = StpUtil.getLoginIdByToken(token);
+                if (loginId == null || NotLoginException.ABNORMAL_LIST.contains(String.valueOf(loginId))) {
                     continue;
                 }
                 long activeTimeout = StpUtil.stpLogic.getTokenActiveTimeoutByToken(token);
@@ -291,10 +305,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
 
         profileVO.setRoleName(vos.getRoleName());
 
-        // 5. 格式化注册时间
+        // 5. 格式化注册时间与本地密码设置标记
         if (user.getCreateTime() != null) {
             profileVO.setCreateTime(user.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         }
+        profileVO.setHasPassword(!Objects.equals(user.getHasPassword(), 0));
 
         return profileVO;
     }
@@ -348,6 +363,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         // 3. 加密新密码落库
         String hashedNewPassword = BCrypt.hashpw(passwordDTO.getNewPassword(), BCrypt.gensalt());
         user.setPassword(hashedNewPassword);
+        user.setHasPassword(1);
         this.updateById(user);
 
         // 4. 🎯 安全拦截闭环：利用 Sa-Token 的踢人下线机制，强制销毁当前用户在所有设备上的登录状态
@@ -390,6 +406,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
                 throw new BusinessException("安全限制：新增用户初始密码不能为空");
             }
             user.setPassword(BCrypt.hashpw(userDTO.getPassword().trim(), BCrypt.gensalt()));
+            user.setHasPassword(1);
             user.setStatus(1); // 默认启用状态
             user.setCreateTime(LocalDateTime.now());
             user.setUpdateTime(LocalDateTime.now());
@@ -457,8 +474,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             throw new BusinessException(403, "安全限制：不能删除当前正在登录的账号！");
         }
 
-        // 1. 清理 tb_user_role 用户-角色关系
+        // 1. 清理 tb_user_role 与 tb_user_oauth 关联关系
         userRoleService.remove(new LambdaQueryWrapper<UserRole>().eq(UserRole::getUserId, id));
+        userOauthMapper.delete(new LambdaQueryWrapper<UserOauth>().eq(UserOauth::getUserId, id));
         // 2. 先把该用户的所有文章所有权，转移给系统管理员（假设管理员 ID 为 1）
         articleMapper.update(new LambdaUpdateWrapper<Article>()
                 .eq(Article::getCreator, id)
@@ -692,6 +710,40 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
 
         // 4. 事务提交后销毁验证码，防止二次重放且避免事务回滚误删有效验证码
         TransactionAfterCommitUtils.runAfterCommit(() -> redisUtils.delete(codeKey));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void setupInitialCredentials(SetupCredentialsDTO dto) {
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+        User currentUser = this.getById(currentUserId);
+        if (currentUser == null) {
+            throw new BusinessException(401, "登录状态已失效，请重新登录");
+        }
+
+        // 仅允许尚未设置本地密码的第三方登录用户调用，已设密码的用户请走原密码校验接口
+        if (!Objects.equals(currentUser.getHasPassword(), 0)) {
+            throw new BusinessException(400, "当前账号已设置登录密码，请使用「修改密码」功能");
+        }
+
+        // 可选修改登录用户名（方便 QQ/GitHub 老用户摆脱长 ID 或随机用户名）
+        if (dto.getUsername() != null && !dto.getUsername().trim().isEmpty()) {
+            String newUsername = dto.getUsername().trim();
+            if (!newUsername.equals(currentUser.getUsername())) {
+                Long exists = baseMapper.selectCount(new LambdaQueryWrapper<User>()
+                        .eq(User::getUsername, newUsername)
+                        .ne(User::getId, currentUserId));
+                if (exists != null && exists > 0) {
+                    throw new BusinessException(400, "该用户名 \"" + newUsername + "\" 已被占用，请换一个");
+                }
+                currentUser.setUsername(newUsername);
+            }
+        }
+
+        currentUser.setPassword(BCrypt.hashpw(dto.getNewPassword().trim(), BCrypt.gensalt()));
+        currentUser.setHasPassword(1);
+        currentUser.setUpdateTime(LocalDateTime.now());
+        this.updateById(currentUser);
     }
 
     /**

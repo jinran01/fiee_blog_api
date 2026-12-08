@@ -113,6 +113,15 @@ public class UserController {
         userService.bindProfileEmail(dto);
         return Result.success();
     }
+
+    @AccessLimit(seconds = 60, maxCount = 5)
+    @Log("第三方用户首次设置本地登录凭证")
+    @Operation(summary = "第三方用户首次设置登录账号与初始密码", description = "仅限 hasPassword=false 的第三方快捷登录用户免原密码设置本地登录凭证")
+    @PostMapping("/user/profile/credentials")
+    public Result<Void> setupInitialCredentials(@Validated @RequestBody SetupCredentialsDTO dto) {
+        userService.setupInitialCredentials(dto);
+        return Result.success();
+    }
     /**
      * 2. 新增用户
      * 前端对应: submitForm() (没有 formData.id 的情况)

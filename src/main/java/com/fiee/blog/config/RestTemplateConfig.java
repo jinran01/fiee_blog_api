@@ -15,8 +15,8 @@ public class RestTemplateConfig {
     @Bean
     public RestTemplate restTemplate() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(5000);  // 连接超时 5 秒
-        factory.setReadTimeout(10000);    // 读取响应超时 10 秒
+        factory.setConnectTimeout(10000); // 连接超时 10 秒
+        factory.setReadTimeout(15000);    // 读取响应超时 15 秒
         return new RestTemplate(factory);
     }
 }

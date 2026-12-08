@@ -5,17 +5,22 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fiee.blog.common.constant.CommonConstants;
 import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.entity.Role;
 import com.fiee.blog.modules.system.entity.User;
+import com.fiee.blog.modules.system.entity.UserOauth;
 import com.fiee.blog.modules.system.entity.UserRole;
+import com.fiee.blog.modules.system.mapper.UserOauthMapper;
 import com.fiee.blog.modules.system.model.vo.RespLoginVO;
 import com.fiee.blog.modules.system.service.RoleService;
 import com.fiee.blog.modules.system.service.UserRoleService;
 import com.fiee.blog.modules.system.service.UserService;
 import com.fiee.blog.utils.IpUtils;
+import com.fiee.blog.utils.RedisUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -36,9 +41,13 @@ import java.util.UUID;
 @Service
 public class LoginByGithubServiceImpl {
 
+    private static final String PROVIDER_GITHUB = "github";
+
     private final RoleService roleService;
     private final UserService userService;
     private final UserRoleService userRoleService;
+    private final UserOauthMapper userOauthMapper;
+    private final RedisUtils redisUtils;
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
@@ -51,11 +60,15 @@ public class LoginByGithubServiceImpl {
     public LoginByGithubServiceImpl(RoleService roleService,
                                     UserService userService,
                                     UserRoleService userRoleService,
+                                    UserOauthMapper userOauthMapper,
+                                    RedisUtils redisUtils,
                                     RestTemplate restTemplate,
                                     ObjectMapper objectMapper) {
         this.roleService = roleService;
         this.userService = userService;
         this.userRoleService = userRoleService;
+        this.userOauthMapper = userOauthMapper;
+        this.redisUtils = redisUtils;
         this.restTemplate = restTemplate;
         this.objectMapper = objectMapper;
     }
@@ -65,6 +78,14 @@ public class LoginByGithubServiceImpl {
         String code = param != null ? param.get("code") : null;
         if (code == null || code.isBlank()) {
             throw new BusinessException(400, "GitHub 授权码(code)不能为空");
+        }
+        // 若前端携带了由 /api/v1/public/auth/state 签发的 state，则在 Redis 中原子校验并一次性消费
+        String state = param.get("state");
+        if (state != null && !state.isBlank()) {
+            Boolean valid = redisUtils.delete(CommonConstants.Redis.OAUTH_STATE_PREFIX + state.trim());
+            if (!Boolean.TRUE.equals(valid)) {
+                throw new BusinessException(400, "登录授权状态已失效或无效，请重新发起 GitHub 登录");
+            }
         }
 
         try {
@@ -103,28 +124,33 @@ public class LoginByGithubServiceImpl {
             }
 
             String githubId = idNode.asText();
-            String nickname = userJson.path("login").asText("github_" + githubId);
+            String githubLogin = userJson.path("login").asText("");
+            String nickname = !githubLogin.isBlank() ? githubLogin : "github_" + githubId;
             String avatarUrl = userJson.path("avatar_url").asText("");
 
             String clientIp = resolveClientIp();
 
-            // C. 查询或自动注册本地账号（事务保障用户与默认角色原子写入）
-            User user = userService.getOne(new LambdaQueryWrapper<User>().eq(User::getUsername, githubId));
+            // C. 优先通过 tb_user_oauth 绑定表定位用户（解耦 githubId 与 username）
+            User user = findUserByOauthOrLegacy(githubId);
             if (user == null) {
                 user = new User();
-                user.setUsername(githubId);
+                // 优先采用可读的 GitHub 登录名（重名自动追加短随机后缀），不再把数字 ID 塞进 username
+                user.setUsername(generateUniqueGithubUsername(githubLogin));
                 user.setNickname(nickname);
                 user.setAvatar(avatarUrl);
                 user.setLoginType(3);
                 user.setStatus(1);
-                // 使用高熵随机串做 BCrypt 哈希，彻底杜绝第三方账号被弱密码 "123456" 碰撞接管
+                user.setHasPassword(0);
                 String unguessablePwd = UUID.randomUUID().toString() + UUID.randomUUID();
                 user.setPassword(BCrypt.hashpw(unguessablePwd, BCrypt.gensalt()));
                 user.setLoginIp(clientIp);
                 user.setLastLoginTime(LocalDateTime.now());
                 userService.save(user);
 
-                // 为新用户分配默认普通用户角色
+                // 写入第三方绑定关系
+                saveOauthBinding(user.getId(), githubId);
+
+                // 分配默认普通用户角色
                 Role role = roleService.getOne(new LambdaQueryWrapper<Role>().eq(Role::getRoleCode, "user"));
                 if (role != null) {
                     UserRole userRole = new UserRole();
@@ -141,7 +167,7 @@ public class LoginByGithubServiceImpl {
                 userService.updateById(user);
             }
 
-            // D. 执行 Sa-Token 登录并组装返回体（使用同一 user 变量，避免首次登录 NPE）
+            // D. 执行 Sa-Token 登录并组装返回体
             StpUtil.login(user.getId());
             return new RespLoginVO(
                     StpUtil.getTokenValue(),
@@ -157,6 +183,66 @@ public class LoginByGithubServiceImpl {
             log.error("❌ GitHub 第三方登录异常", e);
             throw new BusinessException(500, "GitHub 登录失败，请稍后重试");
         }
+    }
+
+    private User findUserByOauthOrLegacy(String githubId) {
+        UserOauth oauth = userOauthMapper.selectOne(new LambdaQueryWrapper<UserOauth>()
+                .eq(UserOauth::getProvider, PROVIDER_GITHUB)
+                .eq(UserOauth::getProviderUserId, githubId)
+                .last("LIMIT 1"));
+        if (oauth != null) {
+            User boundUser = userService.getOne(new LambdaQueryWrapper<User>()
+                    .eq(User::getId, oauth.getUserId())
+                    .eq(User::getIsDeleted, 0));
+            if (boundUser != null) {
+                return boundUser;
+            }
+        }
+        User legacyUser = userService.getOne(new LambdaQueryWrapper<User>()
+                .eq(User::getUsername, githubId)
+                .eq(User::getIsDeleted, 0));
+        if (legacyUser != null) {
+            saveOauthBinding(legacyUser.getId(), githubId);
+            return legacyUser;
+        }
+        return null;
+    }
+
+    private void saveOauthBinding(Long userId, String githubId) {
+        UserOauth binding = new UserOauth();
+        binding.setUserId(userId);
+        binding.setProvider(PROVIDER_GITHUB);
+        binding.setProviderUserId(githubId);
+        binding.setCreateTime(LocalDateTime.now());
+        try {
+            userOauthMapper.insert(binding);
+        } catch (DuplicateKeyException ignored) {
+        }
+    }
+
+    private String generateUniqueGithubUsername(String githubLogin) {
+        String base = githubLogin != null ? githubLogin.replaceAll("[^a-zA-Z0-9_-]", "") : "";
+        if (base.length() > 20) {
+            base = base.substring(0, 20);
+        }
+        if (base.length() >= 4) {
+            if (userService.count(new LambdaQueryWrapper<User>().eq(User::getUsername, base)) == 0) {
+                return base;
+            }
+            for (int i = 0; i < 6; i++) {
+                String candidate = base + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 4);
+                if (userService.count(new LambdaQueryWrapper<User>().eq(User::getUsername, candidate)) == 0) {
+                    return candidate;
+                }
+            }
+        }
+        for (int i = 0; i < 6; i++) {
+            String candidate = "gh_" + UUID.randomUUID().toString().replace("-", "").substring(0, 6);
+            if (userService.count(new LambdaQueryWrapper<User>().eq(User::getUsername, candidate)) == 0) {
+                return candidate;
+            }
+        }
+        return "gh_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
     }
 
     private String resolveClientIp() {

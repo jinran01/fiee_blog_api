@@ -1,5 +1,6 @@
 package com.fiee.blog.modules.system.service.impl;
 
+import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -48,12 +49,15 @@ public class ChatRoomServiceImpl {
 
     private static final int MAX_CONTENT_LENGTH = 500;
     private static final int MAX_USERNAME_LENGTH = 64;
+    /** 单个 WebSocket 连接发言最小间隔（毫秒），防止绕过 HTTP 限流进行刷屏攻击 */
+    private static final long MIN_MESSAGE_INTERVAL_MS = 1000L;
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private static final String PROP_TOKEN = "token";
     private static final String PROP_LOGIN_ID = "loginId";
     private static final String PROP_USERNAME = "username";
+    private static final String PROP_LAST_MSG_TIME = "lastMsgTime";
 
     private static final CopyOnWriteArraySet<Session> SESSIONS = new CopyOnWriteArraySet<>();
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
@@ -127,6 +131,23 @@ public class ChatRoomServiceImpl {
         if (loginId == null) {
             sendError(session, 401, "未登录或登录状态已失效，请重新登录后发言");
             return;
+        }
+
+        // 1.1 发言频率限制（单连接每秒最多 1 条，防 WebSocket 刷屏打满落库队列）
+        long nowMs = System.currentTimeMillis();
+        synchronized (session) {
+            Long lastMsgTime = (Long) session.getUserProperties().get(PROP_LAST_MSG_TIME);
+            if (lastMsgTime != null && (nowMs - lastMsgTime) < MIN_MESSAGE_INTERVAL_MS) {
+                sendError(session, 429, "发言过于频繁，请稍后再试");
+                return;
+            }
+            session.getUserProperties().put(PROP_LAST_MSG_TIME, nowMs);
+        }
+
+        // 1.2 活跃续期：聊天室正常发言时自动刷新 Sa-Token active-timeout，避免连续聊天满 30 分钟突然掉线
+        try {
+            StpUtil.stpLogic.updateLastActiveToNow(token);
+        } catch (Exception ignored) {
         }
 
         try {
@@ -225,12 +246,12 @@ public class ChatRoomServiceImpl {
     }
 
     /**
-     * 校验 Sa-Token 是否有效且未因 active-timeout 冻结
+     * 校验 Sa-Token 是否有效、未被踢下线/顶下线（过滤 ABNORMAL_LIST 如 "-4"/"-5"）且未因 active-timeout 冻结
      */
     private Object validateTokenAndGetLoginId(String token) {
         try {
             Object loginId = StpUtil.getLoginIdByToken(token);
-            if (loginId == null) {
+            if (loginId == null || NotLoginException.ABNORMAL_LIST.contains(String.valueOf(loginId))) {
                 return null;
             }
             long activeTimeout = StpUtil.stpLogic.getTokenActiveTimeoutByToken(token);

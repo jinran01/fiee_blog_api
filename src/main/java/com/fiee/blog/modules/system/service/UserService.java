@@ -102,4 +102,9 @@ public interface UserService extends IService<User> {
      * 个人中心换绑邮箱：核对验证码并更新当前登录用户邮箱
      */
     void bindProfileEmail(ProfileEmailBindDTO dto);
+
+    /**
+     * 第三方快捷登录用户首次设置本地登录账号（可选）与初始密码
+     */
+    void setupInitialCredentials(SetupCredentialsDTO dto);
 }

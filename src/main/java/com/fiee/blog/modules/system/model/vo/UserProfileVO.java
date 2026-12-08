@@ -36,4 +36,7 @@ public class UserProfileVO {
 
     @Schema(description = "账号注册时间")
     private String createTime;
+
+    @Schema(description = "是否已设置本地登录密码（false 表示第三方快捷登录尚未设置密码）")
+    private Boolean hasPassword;
 }

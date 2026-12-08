@@ -32,6 +32,11 @@ public class User {
     private String password;
 
     /**
+     * 是否已设置本地密码 (0-未设置, 1-已设置)
+     */
+    private Integer hasPassword;
+
+    /**
      * 昵称/笔名
      */
     private String nickname;

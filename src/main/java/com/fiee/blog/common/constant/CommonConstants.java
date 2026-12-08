@@ -118,6 +118,11 @@ public class CommonConstants {
         public static final String DASHBOARD_TREND_KEY = "blog:dashboard:trend";
 
         public static final String RSS_CACHE_KEY = "blog:rss:cache";
+
+        /**
+         * 第三方 OAuth 登录一次性防 CSRF state 缓存前缀（后接 state，TTL 5 分钟）
+         */
+        public static final String OAUTH_STATE_PREFIX = "blog:oauth:state:";
     }
 
     /**
