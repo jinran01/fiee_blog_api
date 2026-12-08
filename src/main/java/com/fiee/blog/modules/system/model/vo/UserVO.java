@@ -21,5 +21,6 @@ public class UserVO {
     private Integer loginType;
     private LocalDateTime lastLoginTime;
     private Integer status;
+    private Boolean online;
     private String createTime;
 }

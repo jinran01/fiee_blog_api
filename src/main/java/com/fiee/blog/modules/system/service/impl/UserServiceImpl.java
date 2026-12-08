@@ -226,8 +226,45 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         Page<UserVO> page = queryParam.buildPage();
 
         // 2. 直接调用 Mapper 层的联表查询 SQL
-        // MyBatis-Plus 分页插件会自动拦截该方法并处理分页参数
-        return baseMapper.selectUserPage(page, queryParam);
+        IPage<UserVO> result = baseMapper.selectUserPage(page, queryParam);
+
+        // 3. 回填 Sa-Token 实时在线状态（过滤掉已失效或因 active-timeout 冻结的僵尸 Token）
+        if (result != null && result.getRecords() != null) {
+            for (UserVO vo : result.getRecords()) {
+                if (vo == null || vo.getId() == null) {
+                    continue;
+                }
+                vo.setOnline(isUserOnline(vo.getId()));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 判断指定用户是否存在至少一个有效且未因 active-timeout 冻结的活跃 Token
+     */
+    private boolean isUserOnline(Long userId) {
+        try {
+            List<String> tokens = StpUtil.getTokenValueListByLoginId(userId);
+            if (tokens == null || tokens.isEmpty()) {
+                return false;
+            }
+            for (String token : tokens) {
+                if (token == null || token.isBlank()) {
+                    continue;
+                }
+                if (StpUtil.getLoginIdByToken(token) == null) {
+                    continue;
+                }
+                long activeTimeout = StpUtil.stpLogic.getTokenActiveTimeoutByToken(token);
+                if (activeTimeout > 0 || activeTimeout == -1) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**
@@ -471,6 +508,24 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     }
 
     @Override
+    public void kickoutUser(Long id) {
+        if (id == null) {
+            throw new BusinessException(400, "用户 ID 不能为空");
+        }
+        if (Objects.equals(id, StpUtil.getLoginIdAsLong())) {
+            throw new BusinessException(400, "不能强制下线当前登录账号");
+        }
+        User user = this.getById(id);
+        if (user == null) {
+            throw new BusinessException(404, "目标用户不存在");
+        }
+        if (isSuperAdmin(id)) {
+            throw new BusinessException(403, "安全限制：超级管理员账户禁止被强制下线！");
+        }
+        StpUtil.kickout(id);
+    }
+
+    @Override
     public boolean updateUserProfile(UserUpdateDto dto) {
         Object loginId = StpUtil.getLoginId();
         // 1. 从云端数据库中扒出该用户尚未被修改前的原始档案
@@ -658,9 +713,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     private void forceLogoutAfterCommit(Long userId) {
         TransactionAfterCommitUtils.runAfterCommit(() -> {
             try {
-                StpUtil.logout(userId);
+                StpUtil.kickout(userId);
             } catch (Exception e) {
-                log.warn("强制注销用户会话失败，userId={}", userId, e);
+                log.warn("强制踢下线用户会话失败，userId={}", userId, e);
             }
         });
     }

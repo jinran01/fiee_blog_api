@@ -84,6 +84,11 @@ public interface UserService extends IService<User> {
      */
     void changeUserStatus(Long id, Integer status);
 
+    /**
+     * 管理员强制踢出指定用户的在线会话（Sa-Token）
+     */
+    void kickoutUser(Long id);
+
 
     boolean updateUserProfile(UserUpdateDto userUpdateDto);
     boolean sendEmailCode(String email);

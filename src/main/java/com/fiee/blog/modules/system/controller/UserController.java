@@ -178,6 +178,15 @@ public class UserController {
         return Result.success();
     }
 
+    @AccessLimit(seconds = 60, maxCount = 20)
+    @Log("强制下线用户")
+    @Operation(summary = "管理员强制踢出指定用户在线会话", description = "立即注销目标用户全端 Sa-Token 会话，禁止对自己或超级管理员执行")
+    @PostMapping("/user/{id}/kickout")
+    public Result<Boolean> kickoutUser(@PathVariable Long id) {
+        userService.kickoutUser(id);
+        return Result.success(true);
+    }
+
 
 
     /**

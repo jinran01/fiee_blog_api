@@ -13,4 +13,5 @@ import lombok.EqualsAndHashCode;
 public class UserQueryParam extends BasePageParam {
     private String username;
     private Integer status;
+    private Long roleId;
 }

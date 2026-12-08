@@ -56,10 +56,13 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
         // 2. 递归构建基础完整树 (从根节点 0L 开始)
         List<PermissionTreeVO> fullTree = buildTree(allPermissions, 0L);
 
-        // 3. 复合条件分支剪枝过滤
+        // 3. 复合条件分支剪枝过滤（保留命中子节点的完整祖先链）
         if ((queryParam.getName() != null && !queryParam.getName().trim().isEmpty()) ||
-                (queryParam.getPermissionCode() != null && !queryParam.getPermissionCode().trim().isEmpty())) {
-            return filterTree(fullTree, queryParam.getName(), queryParam.getPermissionCode());
+                (queryParam.getPermissionCode() != null && !queryParam.getPermissionCode().trim().isEmpty()) ||
+                (queryParam.getUri() != null && !queryParam.getUri().trim().isEmpty()) ||
+                (queryParam.getMethod() != null && !queryParam.getMethod().trim().isEmpty())) {
+            return filterTree(fullTree, queryParam.getName(), queryParam.getPermissionCode(),
+                    queryParam.getUri(), queryParam.getMethod());
         }
 
         return fullTree;
@@ -171,21 +174,30 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
         return tree;
     }
 
-    private List<PermissionTreeVO> filterTree(List<PermissionTreeVO> tree, String name, String code) {
+    private List<PermissionTreeVO> filterTree(List<PermissionTreeVO> tree, String name, String code, String uri, String method) {
         List<PermissionTreeVO> filtered = new ArrayList<>();
         for (PermissionTreeVO node : tree) {
             boolean matches = true;
             if (name != null && !name.trim().isEmpty()) {
-                matches = node.getName().toLowerCase().contains(name.trim().toLowerCase());
+                matches = node.getName() != null && node.getName().toLowerCase().contains(name.trim().toLowerCase());
             }
             if (code != null && !code.trim().isEmpty()) {
-                matches = matches && node.getPermissionCode().toLowerCase().contains(code.trim().toLowerCase());
+                matches = matches && node.getPermissionCode() != null
+                        && node.getPermissionCode().toLowerCase().contains(code.trim().toLowerCase());
+            }
+            if (uri != null && !uri.trim().isEmpty()) {
+                matches = matches && node.getUri() != null
+                        && node.getUri().toLowerCase().contains(uri.trim().toLowerCase());
+            }
+            if (method != null && !method.trim().isEmpty()) {
+                matches = matches && node.getMethod() != null
+                        && node.getMethod().trim().equalsIgnoreCase(method.trim());
             }
 
             // 递归筛选子枝
-            List<PermissionTreeVO> filteredChildren = filterTree(node.getChildren(), name, code);
+            List<PermissionTreeVO> filteredChildren = filterTree(node.getChildren(), name, code, uri, method);
 
-            // 黄金保留定律：自身匹配或者任意子后代匹配，整条链路存留
+            // 黄金保留定律：自身匹配或者任意子后代匹配，整条祖先链路存留
             if (matches || !filteredChildren.isEmpty()) {
                 node.setChildren(filteredChildren);
                 filtered.add(node);

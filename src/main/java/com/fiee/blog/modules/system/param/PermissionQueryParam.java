@@ -17,4 +17,10 @@ public class PermissionQueryParam {
 
     @Schema(description = "权限标识码 (支持模糊搜索)")
     private String permissionCode;
+
+    @Schema(description = "接口请求路径 (支持模糊搜索，如 /article、/sys/oss)")
+    private String uri;
+
+    @Schema(description = "HTTP 请求方式 (精确匹配，忽略大小写，支持 GET/POST/PUT/DELETE/*)")
+    private String method;
 }

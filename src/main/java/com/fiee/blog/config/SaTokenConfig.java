@@ -27,6 +27,8 @@ public class SaTokenConfig implements WebMvcConfigurer {
             "/webjars/**",
             "/doc.html",
             "/api/v1/public/**",
+            "/api/v1/chat",
+            "/ws/chat",
             "/feed"
     };
 
@@ -42,8 +44,10 @@ public class SaTokenConfig implements WebMvcConfigurer {
                     .check(r -> StpUtil.checkLogin());
 
             // 2. 基于【角色】的动态鉴权逻辑（Redis 缓存 + Spring AntPathMatcher 最优匹配）
+            // 注：/api/v1/sys/logout 只需登录即可调用，不应被角色权限拦截导致无法登出
             SaRouter.match("/**")
                     .notMatch(PUBLIC_WHITELIST)
+                    .notMatch("/api/v1/sys/logout")
                     .check(r -> {
                         String currentPath = SaHolder.getRequest().getRequestPath();
                         String method = SaHolder.getRequest().getMethod();

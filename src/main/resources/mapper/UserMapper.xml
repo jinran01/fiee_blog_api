@@ -49,6 +49,13 @@
             <if test="param.status != null">
                 AND u.status = #{param.status}
             </if>
+            <if test="param.roleId != null">
+                AND EXISTS (
+                    SELECT 1 FROM tb_user_role ur_filter
+                    WHERE ur_filter.user_id = u.id
+                      AND ur_filter.role_id = #{param.roleId}
+                )
+            </if>
         </where>
         ORDER BY u.create_time DESC
     </select>

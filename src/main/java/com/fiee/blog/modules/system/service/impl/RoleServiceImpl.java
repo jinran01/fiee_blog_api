@@ -17,7 +17,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -56,8 +58,34 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
 
         wrapper.orderByDesc(Role::getCreateTime);
 
-        // 2. 执行 MyBatis-Plus 物理分页并直接返回结果
-        return this.page(page, wrapper);
+        // 2. 执行 MyBatis-Plus 物理分页
+        IPage<Role> resultPage = this.page(page, wrapper);
+
+        // 3. 1 条聚合 SQL 批量回填各角色绑定用户数（userCount），避免 N+1 查询
+        List<Role> records = resultPage.getRecords();
+        if (records != null && !records.isEmpty()) {
+            List<Long> roleIds = records.stream()
+                    .map(Role::getId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toList());
+            Map<Long, Long> countMap = new HashMap<>();
+            if (!roleIds.isEmpty()) {
+                List<Map<String, Object>> rows = baseMapper.countUsersByRoleIds(roleIds);
+                if (rows != null) {
+                    for (Map<String, Object> row : rows) {
+                        Object ridObj = row.get("roleId");
+                        Object cntObj = row.get("cnt");
+                        if (ridObj instanceof Number ridNum && cntObj instanceof Number cntNum) {
+                            countMap.put(ridNum.longValue(), cntNum.longValue());
+                        }
+                    }
+                }
+            }
+            for (Role role : records) {
+                role.setUserCount(countMap.getOrDefault(role.getId(), 0L));
+            }
+        }
+        return resultPage;
     }
 
     /**
@@ -126,9 +154,16 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role>
             throw new BusinessException("删除受阻：当前角色数据流失或不存在");
         }
 
-        // 🎯 核心点：禁止物理删除超级管理员系统神置角色，维护系统安全底线
-        if (Objects.equals(role.getRoleCode(), "admin")) {
-            throw new BusinessException("系统安全保护：内置系统管理员角色(admin)禁止被卸载删除！");
+        // 🎯 核心点 1：内置超级管理员角色禁止删除
+        String roleCode = role.getRoleCode();
+        if ("admin".equalsIgnoreCase(roleCode) || "super_admin".equalsIgnoreCase(roleCode)) {
+            throw new BusinessException(403, "系统安全保护：内置超级管理员角色不允许删除！");
+        }
+
+        // 🎯 核心点 2：存在有效绑定用户时禁止删除，防止破坏现有用户权限
+        Long boundUserCount = baseMapper.countActiveUsersByRoleId(id);
+        if (boundUserCount != null && boundUserCount > 0) {
+            throw new BusinessException(400, "该角色下仍有 " + boundUserCount + " 位绑定用户，请先调整用户角色后再删除");
         }
 
         // 1. 清理 tb_role_menu 角色-菜单中间映射关系

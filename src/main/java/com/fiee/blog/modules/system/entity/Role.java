@@ -1,6 +1,7 @@
 package com.fiee.blog.modules.system.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.util.Date;
@@ -38,6 +39,12 @@ public class Role {
      * 创建时间
      */
     private Date createTime;
+
+    /**
+     * 该角色当前绑定的未删除用户数（非数据库列，分页查询时聚合回填）
+     */
+    @TableField(exist = false)
+    private Long userCount = 0L;
 
     @Override
     public boolean equals(Object that) {
