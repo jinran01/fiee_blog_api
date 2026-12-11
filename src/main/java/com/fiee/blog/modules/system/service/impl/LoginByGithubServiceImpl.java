@@ -167,15 +167,19 @@ public class LoginByGithubServiceImpl {
                 userService.updateById(user);
             }
 
-            // D. 执行 Sa-Token 登录并组装返回体
+            // D. 执行 Sa-Token 登录并组装返回体（附带角色列表与管理员标识）
             StpUtil.login(user.getId());
+            java.util.List<String> roles = StpUtil.getRoleList();
+            boolean isAdmin = roles != null && roles.stream().anyMatch("admin"::equalsIgnoreCase);
             return new RespLoginVO(
                     StpUtil.getTokenValue(),
                     user.getUsername(),
                     user.getNickname(),
                     user.getAvatar(),
                     user.getEmail() != null ? user.getEmail() : "",
-                    user.getPhone() != null ? user.getPhone() : ""
+                    user.getPhone() != null ? user.getPhone() : "",
+                    isAdmin,
+                    roles != null ? roles : java.util.Collections.emptyList()
             );
         } catch (BusinessException e) {
             throw e;

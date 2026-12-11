@@ -45,6 +45,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -135,15 +136,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         user.setLastLoginTime(LocalDateTime.now());
         this.updateById(user);
 
-        // 6. 组装返回给前端的数据 (利用 Java 21 record 的构造函数)
+        // 6. 组装返回给前端的数据 (附带角色列表与管理员标识，供前台控制「控制台」按钮显隐)
+        List<String> roles = StpUtil.getRoleList();
+        boolean isAdmin = roles != null && roles.stream().anyMatch("admin"::equalsIgnoreCase);
         return new RespLoginVO(
-                StpUtil.getTokenValue(),        // 生成的 Token 字符串
+                StpUtil.getTokenValue(),
                 user.getUsername(),
-//                StpUtil.getTokenName(),         // 配置的 Header 键名 (Authorization)
                 user.getNickname(),
                 user.getAvatar(),
                 user.getEmail(),
-                user.getPhone()
+                user.getPhone(),
+                isAdmin,
+                roles != null ? roles : Collections.emptyList()
         );
     }
 

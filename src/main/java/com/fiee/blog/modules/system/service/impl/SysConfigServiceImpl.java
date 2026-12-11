@@ -1,26 +1,35 @@
 package com.fiee.blog.modules.system.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fiee.blog.modules.system.entity.SysConfig;
-import com.fiee.blog.modules.system.service.SysConfigService;
 import com.fiee.blog.modules.system.mapper.SysConfigMapper;
+import com.fiee.blog.modules.system.service.SysConfigService;
 import com.fiee.blog.utils.RedisUtils;
+import com.fiee.blog.utils.TransactionAfterCommitUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
-* @author FIEE
-* @description 针对表【tb_sys_config(全局系统配置表)】的数据库操作Service实现
-* @createDate 2026-06-21 20:13:00
-*/
+ * @author FIEE
+ * @description 针对表【tb_sys_config(全局系统配置表)】的数据库操作Service实现
+ */
 @Service
 public class SysConfigServiceImpl extends ServiceImpl<SysConfigMapper, SysConfig>
-    implements SysConfigService{
+        implements SysConfigService {
+
+    private static final String SITE_CONFIG_CACHE_KEY = "blog:site_config";
+    private static final String KEY_SITE_STATUS = "siteStatus";
+    private static final String KEY_MAINTENANCE_START_TIME = "maintenanceStartTime";
+    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Autowired
     private RedisUtils redisUtils;
@@ -28,31 +37,48 @@ public class SysConfigServiceImpl extends ServiceImpl<SysConfigMapper, SysConfig
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int saveConfigFromMap(Map<String, Object> configForm) {
-        List<SysConfig> configList = new ArrayList<>();
+        // 复制一份可变 Map，避免修改调用方传入的不可变集合
+        Map<String, Object> mergedConfig = new LinkedHashMap<>(configForm);
 
-        // 1. 遍历前端 Map，将其转换为多行数据库实体
-        configForm.forEach((key, value) -> {
+        // 自动维护「进入维护模式的时间点」：
+        // 1. 当 siteStatus 切换为 "0"(维护中) 时，若前端未手动指定 maintenanceStartTime，则自动记录当前服务器时间；
+        // 2. 当 siteStatus 恢复为 "1"(正常运行) 时，自动清空 maintenanceStartTime，避免残留上次维护时间。
+        if (mergedConfig.containsKey(KEY_SITE_STATUS)) {
+            String newStatus = mergedConfig.get(KEY_SITE_STATUS) == null
+                    ? ""
+                    : String.valueOf(mergedConfig.get(KEY_SITE_STATUS)).trim();
+            SysConfig oldStatusCfg = this.getOne(new LambdaQueryWrapper<SysConfig>()
+                    .eq(SysConfig::getConfigKey, KEY_SITE_STATUS)
+                    .last("LIMIT 1"));
+            String oldStatus = oldStatusCfg != null ? oldStatusCfg.getConfigValue() : "1";
+
+            if ("0".equals(newStatus)) {
+                Object manualStart = mergedConfig.get(KEY_MAINTENANCE_START_TIME);
+                boolean hasManualStart = manualStart != null && !String.valueOf(manualStart).trim().isEmpty();
+                if (!hasManualStart && !"0".equals(oldStatus)) {
+                    mergedConfig.put(KEY_MAINTENANCE_START_TIME, LocalDateTime.now().format(TIME_FORMATTER));
+                }
+            } else if ("1".equals(newStatus)) {
+                mergedConfig.put(KEY_MAINTENANCE_START_TIME, "");
+            }
+        }
+
+        List<SysConfig> configList = new ArrayList<>(mergedConfig.size());
+        mergedConfig.forEach((key, value) -> {
             SysConfig config = new SysConfig();
             config.setConfigKey(key);
-            // 统一转成字符串存入数据库（防止 Null 崩溃）
             config.setConfigValue(value == null ? "" : value.toString());
             configList.add(config);
         });
 
-        // 2. 🎯 批量保存或更新
-        // 因为我们在数据库建了 UNIQUE KEY `uk_config_key` (`config_key`)
-        // MyBatis-Plus 会自动判定：如果 config_key 已存在就执行 UPDATE，不存在就执行 INSERT
+        // 批量保存或更新（依赖 uk_config_key 实现 ON DUPLICATE KEY UPDATE）
         int result = baseMapper.saveOrUpdateBatchConfigs(configList);
 
-        // 3. 🚀 关键：更新成功后，清理或刷新 Redis 中的全局网站配置缓存
+        // 事务提交后再清理 Redis 全局配置缓存，防止并发读回填脏数据
         if (result > 0) {
-             redisUtils.delete("blog:site_config");
+            TransactionAfterCommitUtils.runAfterCommit(() -> redisUtils.delete(SITE_CONFIG_CACHE_KEY));
         }
 
         return result;
     }
 }
-
-
-
-

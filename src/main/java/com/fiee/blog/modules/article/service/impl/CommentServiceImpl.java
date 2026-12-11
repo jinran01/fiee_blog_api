@@ -99,9 +99,10 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
             }
         }
 
+        final Long articleCreatorId = resolveArticleCreatorId(queryParam.getArticleId());
         final Map<Long, Integer> finalReplyCountMap = replyCountMap;
         List<CommentVO> voList = rootRecords.stream().map(root -> {
-            CommentVO rootVO = convertToVO(root);
+            CommentVO rootVO = convertToVO(root, articleCreatorId);
             rootVO.setTotalRepliesCount(finalReplyCountMap.getOrDefault(root.getId(), 0));
             return rootVO;
         }).collect(Collectors.toList());
@@ -130,8 +131,12 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         IPage<CommentVO> resultPage = new Page<>();
         BeanUtils.copyProperties(replyPage, resultPage);
 
-        List<CommentVO> voList = replyPage.getRecords().stream()
-                .map(this::convertToVO)
+        List<Comment> replyRecords = replyPage.getRecords();
+        Long articleId = (replyRecords != null && !replyRecords.isEmpty()) ? replyRecords.get(0).getArticleId() : null;
+        final Long articleCreatorId = resolveArticleCreatorId(articleId);
+
+        List<CommentVO> voList = replyRecords.stream()
+                .map(reply -> convertToVO(reply, articleCreatorId))
                 .collect(Collectors.toList());
 
         resultPage.setRecords(voList);
@@ -187,14 +192,29 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
     }
 
     /**
-     * 辅助格式化工具：Entity -> VO
+     * 辅助格式化工具：Entity -> VO（附带是否文章作者标识）
      */
-    private CommentVO convertToVO(Comment comment) {
+    private CommentVO convertToVO(Comment comment, Long articleCreatorId) {
         CommentVO vo = new CommentVO();
         BeanUtils.copyProperties(comment, vo);
         vo.setTime(comment.getCreateTime().toString().replace("T", " ").substring(0, 16));
         vo.setNickname(comment.getNickname()); // 咬合前台字段名.vue]
+        vo.setIsAuthor(articleCreatorId != null && Objects.equals(comment.getUserId(), articleCreatorId));
         return vo;
+    }
+
+    /**
+     * 仅查询文章创建者 ID（单列主键查询，零 N+1）
+     */
+    private Long resolveArticleCreatorId(Long articleId) {
+        if (articleId == null) {
+            return null;
+        }
+        Article article = articleService.getOne(new LambdaQueryWrapper<Article>()
+                .select(Article::getCreator)
+                .eq(Article::getId, articleId)
+                .last("LIMIT 1"));
+        return article != null ? article.getCreator() : null;
     }
 
     private void triggerCommentEmailNotice(Comment comment, Comment targetComment) {

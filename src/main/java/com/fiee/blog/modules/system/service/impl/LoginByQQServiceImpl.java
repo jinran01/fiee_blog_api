@@ -155,13 +155,17 @@ public class LoginByQQServiceImpl {
         }
 
         StpUtil.login(user.getId());
+        java.util.List<String> roles = StpUtil.getRoleList();
+        boolean isAdmin = roles != null && roles.stream().anyMatch("admin"::equalsIgnoreCase);
         return new RespLoginVO(
                 StpUtil.getTokenValue(),
                 user.getUsername(),
                 user.getNickname(),
                 user.getAvatar(),
                 user.getEmail() != null ? user.getEmail() : "",
-                user.getPhone() != null ? user.getPhone() : ""
+                user.getPhone() != null ? user.getPhone() : "",
+                isAdmin,
+                roles != null ? roles : java.util.Collections.emptyList()
         );
     }
 
