@@ -55,8 +55,20 @@ public class SysConfigServiceImpl extends ServiceImpl<SysConfigMapper, SysConfig
             if ("0".equals(newStatus)) {
                 Object manualStart = mergedConfig.get(KEY_MAINTENANCE_START_TIME);
                 boolean hasManualStart = manualStart != null && !String.valueOf(manualStart).trim().isEmpty();
-                if (!hasManualStart && !"0".equals(oldStatus)) {
-                    mergedConfig.put(KEY_MAINTENANCE_START_TIME, LocalDateTime.now().format(TIME_FORMATTER));
+                if (!hasManualStart) {
+                    if (!"0".equals(oldStatus)) {
+                        mergedConfig.put(KEY_MAINTENANCE_START_TIME, LocalDateTime.now().format(TIME_FORMATTER));
+                    } else {
+                        SysConfig oldStartCfg = this.getOne(new LambdaQueryWrapper<SysConfig>()
+                                .eq(SysConfig::getConfigKey, KEY_MAINTENANCE_START_TIME)
+                                .last("LIMIT 1"));
+                        if (oldStartCfg == null || oldStartCfg.getConfigValue() == null || oldStartCfg.getConfigValue().trim().isEmpty()) {
+                            mergedConfig.put(KEY_MAINTENANCE_START_TIME, LocalDateTime.now().format(TIME_FORMATTER));
+                        } else {
+                            // 保留数据库已有的维护开始时间，防止被前端表单连带提交的空串覆盖清空
+                            mergedConfig.remove(KEY_MAINTENANCE_START_TIME);
+                        }
+                    }
                 }
             } else if ("1".equals(newStatus)) {
                 mergedConfig.put(KEY_MAINTENANCE_START_TIME, "");

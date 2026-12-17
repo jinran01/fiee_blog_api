@@ -85,25 +85,26 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
 
         // 批量统计本页主评论下已审核通过(status = 1)的子回复数，1 条 GROUP BY SQL 替代 N+1 循环查库
         List<Comment> rootRecords = rootCommentPage.getRecords();
-        Map<Long, Integer> replyCountMap = Collections.emptyMap();
-        if (rootRecords != null && !rootRecords.isEmpty()) {
-            List<Long> rootIds = rootRecords.stream().map(Comment::getId).collect(Collectors.toList());
-            List<Map<String, Object>> countRows = baseMapper.countApprovedRepliesByParentIds(rootIds);
-            replyCountMap = new HashMap<>(countRows.size());
-            for (Map<String, Object> row : countRows) {
-                Object pidObj = row.get("parentId");
-                Object cntObj = row.get("replyCount");
-                if (pidObj instanceof Number pidNum && cntObj instanceof Number cntNum) {
-                    replyCountMap.put(pidNum.longValue(), cntNum.intValue());
-                }
+        if (rootRecords == null || rootRecords.isEmpty()) {
+            resultPage.setRecords(Collections.emptyList());
+            return resultPage;
+        }
+
+        List<Long> rootIds = rootRecords.stream().map(Comment::getId).collect(Collectors.toList());
+        List<Map<String, Object>> countRows = baseMapper.countApprovedRepliesByParentIds(rootIds);
+        Map<Long, Integer> replyCountMap = new HashMap<>(countRows.size());
+        for (Map<String, Object> row : countRows) {
+            Object pidObj = row.get("parentId");
+            Object cntObj = row.get("replyCount");
+            if (pidObj instanceof Number pidNum && cntObj instanceof Number cntNum) {
+                replyCountMap.put(pidNum.longValue(), cntNum.intValue());
             }
         }
 
         final Long articleCreatorId = resolveArticleCreatorId(queryParam.getArticleId());
-        final Map<Long, Integer> finalReplyCountMap = replyCountMap;
         List<CommentVO> voList = rootRecords.stream().map(root -> {
             CommentVO rootVO = convertToVO(root, articleCreatorId);
-            rootVO.setTotalRepliesCount(finalReplyCountMap.getOrDefault(root.getId(), 0));
+            rootVO.setTotalRepliesCount(replyCountMap.getOrDefault(root.getId(), 0));
             return rootVO;
         }).collect(Collectors.toList());
 
@@ -132,8 +133,11 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         BeanUtils.copyProperties(replyPage, resultPage);
 
         List<Comment> replyRecords = replyPage.getRecords();
-        Long articleId = (replyRecords != null && !replyRecords.isEmpty()) ? replyRecords.get(0).getArticleId() : null;
-        final Long articleCreatorId = resolveArticleCreatorId(articleId);
+        if (replyRecords == null || replyRecords.isEmpty()) {
+            resultPage.setRecords(Collections.emptyList());
+            return resultPage;
+        }
+        final Long articleCreatorId = resolveArticleCreatorId(replyRecords.get(0).getArticleId());
 
         List<CommentVO> voList = replyRecords.stream()
                 .map(reply -> convertToVO(reply, articleCreatorId))
