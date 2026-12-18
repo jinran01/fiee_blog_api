@@ -10,6 +10,7 @@ import com.fiee.blog.config.RabbitMqConfig;
 import com.fiee.blog.exception.BusinessException;
 import com.fiee.blog.modules.system.entity.FriendLink;
 import com.fiee.blog.modules.system.model.dto.LinkApproveMessage;
+import com.fiee.blog.modules.system.model.vo.PortalFriendLinkVO;
 import com.fiee.blog.modules.system.param.LinkQueryParam;
 import com.fiee.blog.modules.system.service.FriendLinkService;
 import com.fiee.blog.modules.system.mapper.FriendLinkMapper;
@@ -25,7 +26,9 @@ import org.springframework.web.client.RestTemplate;
 
 import java.net.URI;
 import java.net.URL;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static com.fiee.blog.config.RabbitMqConfig.*;
 
@@ -52,14 +55,28 @@ public class FriendLinkServiceImpl extends ServiceImpl<FriendLinkMapper, FriendL
         this.restTemplate = new RestTemplate(factory);
     }
     @Override
-    public List<FriendLink> listActiveLinks() {
-        // 🎯 前台展示：必须状态为 1 (通过)，且按照 sort 权重降序、创建时间升序排列
-        return baseMapper.selectList(
+    public List<PortalFriendLinkVO> listActiveLinks() {
+        // 🎯 前台展示：必须状态为 1 (通过)，仅查公开展示列，剥离 email、reason 等隐私与内部字段
+        List<FriendLink> links = baseMapper.selectList(
                 new LambdaQueryWrapper<FriendLink>()
+                        .select(FriendLink::getId, FriendLink::getLinkName, FriendLink::getLinkUrl,
+                                FriendLink::getLinkAvatar, FriendLink::getLinkIntro)
                         .eq(FriendLink::getStatus, 1)
                         .orderByDesc(FriendLink::getSort)
                         .orderByAsc(FriendLink::getCreateTime)
         );
+        if (links == null || links.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return links.stream()
+                .map(link -> PortalFriendLinkVO.builder()
+                        .id(link.getId())
+                        .linkName(link.getLinkName())
+                        .linkUrl(link.getLinkUrl())
+                        .linkAvatar(link.getLinkAvatar())
+                        .linkIntro(link.getLinkIntro())
+                        .build())
+                .collect(Collectors.toList());
     }
     @Transactional(rollbackFor = Exception.class)
     public boolean updateLinkAndNotify(FriendLink friendLink) {

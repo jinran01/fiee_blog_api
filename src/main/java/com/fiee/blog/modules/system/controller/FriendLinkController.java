@@ -6,6 +6,7 @@ import com.fiee.blog.common.annotation.AccessLimit;
 import com.fiee.blog.common.annotation.Log;
 import com.fiee.blog.common.result.Result;
 import com.fiee.blog.modules.system.entity.FriendLink;
+import com.fiee.blog.modules.system.model.vo.PortalFriendLinkVO;
 import com.fiee.blog.modules.system.param.LinkQueryParam;
 import com.fiee.blog.modules.system.service.FriendLinkService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,8 +29,8 @@ public class FriendLinkController {
      */
     @Operation(summary = "前台获取友链列表")
     @GetMapping("/public/links/list")
-    public Result<List<FriendLink>> getActiveLinks() {
-        List<FriendLink> list = friendLinkService.listActiveLinks();
+    public Result<List<PortalFriendLinkVO>> getActiveLinks() {
+        List<PortalFriendLinkVO> list = friendLinkService.listActiveLinks();
         return Result.success(list);
     }
 
