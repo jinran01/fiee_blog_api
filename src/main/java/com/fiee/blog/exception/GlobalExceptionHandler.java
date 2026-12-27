@@ -5,10 +5,15 @@ import cn.dev33.satoken.exception.NotPermissionException;
 import cn.dev33.satoken.exception.NotRoleException;
 import com.fiee.blog.common.result.Result;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 全局异常拦截器
@@ -42,6 +47,28 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NotPermissionException.class)
     public Result<Void> handleNotPermissionException(NotPermissionException e) {
         return Result.fail(403, "权限不足：您无权执行此操作");
+    }
+
+    // ======================== HTTP 路由与方法异常拦截 ========================
+
+    /**
+     * 拦截：访问不存在的接口路径或静态资源，规范返回 404 而非 500
+     */
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public Result<Void> handleNotFoundException(Exception e) {
+        log.warn("请求的资源不存在: {}", e.getMessage());
+        return Result.fail(404, "请求的接口或资源不存在");
+    }
+
+    /**
+     * 拦截：HTTP 请求方式不匹配（如对 POST 接口发 GET），规范返回 405
+     */
+    @ResponseStatus(HttpStatus.METHOD_NOT_ALLOWED)
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public Result<Void> handleMethodNotSupportedException(HttpRequestMethodNotSupportedException e) {
+        log.warn("不支持的请求方式: {}", e.getMessage());
+        return Result.fail(405, "不支持的请求方式：" + e.getMethod());
     }
 
     // ======================== 业务与参数异常拦截 ========================

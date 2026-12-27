@@ -9,6 +9,12 @@ import lombok.Data;
  */
 @Data
 public class BasePageParam {
+
+    /**
+     * 单页最大条数上限，防止恶意传大 size 触发慢查询放大或 OOM
+     */
+    private static final int MAX_PAGE_SIZE = 100;
+
     private Integer current = 1;
     private Integer size = 10;
 
@@ -18,7 +24,7 @@ public class BasePageParam {
      */
     public <T> Page<T> buildPage() {
         int cur = (current == null || current < 1) ? 1 : current;
-        int s = (size == null || size < 1) ? 10 : size;
+        int s = Math.min(Math.max(size == null ? 10 : size, 1), MAX_PAGE_SIZE);
         return new Page<>(cur, s);
     }
 }
